@@ -1,0 +1,7 @@
+x86_64
+ProductName:		macOS
+ProductVersion:		15.8.3
+BuildVersion:		24H241
+hdiutil: verify: unable to recognize "dist/Clip50-0.5.0.dmg" as a disk image. (Not a directory)
+hdiutil: verify failed - error -192
+hdiutil: attach failed - error -192
