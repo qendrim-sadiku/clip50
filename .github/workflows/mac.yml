@@ -28,7 +28,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test
         run: |
-          mkdir out app; ditto -x -k dist/*-mac.zip app; uname -m > out/test.log; sw_vers >> out/test.log
+          mkdir out app; uname -m > out/test.log; sw_vers >> out/test.log
+          hdiutil verify dist/*.dmg 2>&1 | tee -a out/test.log
+          hdiutil attach -readonly -mountpoint "$PWD/disk" dist/*.dmg 2>&1 | tee -a out/test.log
+          ls -la disk | tee -a out/test.log; ditto disk/Clip50.app app/Clip50.app; hdiutil detach disk
           codesign --verify --strict --verbose=4 app/Clip50.app 2>&1 | tee -a out/test.log
           swiftc -O mac/test/test.swift -o t_test; swiftc -O mac/test/target.swift -o t_target
           set -o pipefail

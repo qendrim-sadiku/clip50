@@ -12,7 +12,7 @@ Clip50 remembers the last 50 things you copied: texts, images and small files. P
 | --- | --- | --- |
 | Windows 11 | [clip50.exe](https://github.com/qendrim-sadiku/clip50/raw/main/clip50.exe) | One program, nothing to install |
 | Ubuntu 24.04 and similar | [clip50_0.5.0_amd64.deb](https://github.com/qendrim-sadiku/clip50/raw/main/dist/clip50_0.5.0_amd64.deb) | Or the [.tar.gz archive](https://github.com/qendrim-sadiku/clip50/raw/main/dist/clip50-0.5.0-linux-amd64.tar.gz) |
-| macOS 15 or newer | [Clip50-0.5.0-mac.zip](https://github.com/qendrim-sadiku/clip50/raw/main/dist/Clip50-0.5.0-mac.zip) | For Apple silicon and Intel. First try-out version, not tested on a real Mac yet |
+| macOS 15 or newer | [Clip50-0.5.0.dmg](https://github.com/qendrim-sadiku/clip50/raw/main/dist/Clip50-0.5.0.dmg) | Open it and drag Clip50 onto Applications. For Apple silicon and Intel, also as a [.zip archive](https://github.com/qendrim-sadiku/clip50/raw/main/dist/Clip50-0.5.0-mac.zip). First try-out version, not tested on a real Mac yet |
 
 The programs are not signed with a paid certificate, so your computer may stop them the first time:
 
@@ -55,7 +55,7 @@ Clip50 is written in [Blood](https://github.com/anomalyco/blood) 0.0.28, a very 
 
 - **Windows:** install the Visual Studio C++ Build Tools and put Blood and LLVM in `%USERPROFILE%\blood-tools`, as [build.ps1](build.ps1) expects. Then run `.\build.ps1`, or `.\build.ps1 -Test` for the tests.
 - **Linux:** install the development files named at the top of [linux/package.sh](linux/package.sh). Then run `linux/package.sh OUTPUT_FOLDER` to test, build and package it.
-- **Mac:** run `mac/package.sh OUTPUT_FOLDER` on a Mac with an Apple chip. [mac/cross.py](mac/cross.py) builds the same app on Linux, and made the download above.
+- **Mac:** run `mac/package.sh OUTPUT_FOLDER` on a Mac with an Apple chip. [mac/cross.py](mac/cross.py) builds the same app on Linux, and [mac/dmg.py](mac/dmg.py) puts it in the installer. They made the downloads above.
 
 | Folder | Holds |
 | --- | --- |
