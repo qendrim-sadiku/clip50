@@ -1,0 +1,244 @@
+/// The looks people can choose, and the settings page that offers them.
+namespace clip50
+
+pub const STYLES: [Style; 6] = [.Auto, .Light, .Dark, .Black, .Paper, .Midnight]
+pub const KEEPS: [u64; 3] = [50, 100, 200]
+
+pub fn can_keep(n: u64) -> bool { n == KEEPS[0] || n == KEEPS[1] || n == KEEPS[2] }
+
+/// Accent colours: for light looks, then for dark ones. Blue, teal, green, yellow, orange, red,
+/// pink, purple, slate.
+priv const ACCENTS: [[u32; 2]; 9] = [
+    [0x0461BE, 0x7CB8FF], [0x007184, 0x5BC8D0], [0x15772E, 0x78D08A], [0x905300, 0xF5C211], [0xB62200, 0xFF9C5B],
+    [0xC00023, 0xFF8888], [0xA2326C, 0xF29BC2], [0x8939A4, 0xD49BE8], [0x526678, 0xA9BACB],
+]
+
+/// `number` counts from 1.
+pub fn accent_of(number: u32, dark: bool) -> u32 {
+    if number == 0 || number > 9 { return ACCENTS[0][if dark { 1u64 } else { 0 }] }
+    ACCENTS[number.to_u64() - 1][if dark { 1u64 } else { 0 }]
+}
+
+/// Makes the desktop's accent colour readable on a look that is lighter or darker than the desktop.
+priv fn restain(color: u32, dark: bool) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8, 0] {
+        let part: u32 = (color >> shift) & 255
+        out = out | ((if dark { part + (255 - part) * 45 / 100 } else { part * 60 / 100 }) << shift)
+    }
+    out
+}
+
+priv fn theme_of(style: Style, system: Theme) -> Theme {
+    let dark: bool = match style { .Auto => system.dark, .Light | .Paper => false, .Dark | .Black | .Midnight => true }
+    let accent: u32 = if dark == system.dark { system.accent } else { restain(system.accent, dark) }
+    match style {
+        .Auto => system
+        .Light => Theme.light(accent)
+        .Dark => Theme.night(accent)
+        .Black => Theme { back: 0x000000, field: 0x161616, picked: 0x202020, tile: 0x2A2A2A, line: 0x363636, ..Theme.night(accent) }
+        .Paper => Theme {
+            back: 0xF5EEDF, field: 0xFFFBF2, picked: 0xFFFBF2, tile: 0xE9DFCA, line: 0xDCCFB5, text: 0x2E2618, dim: 0x6B5F49,
+            ..Theme.light(accent)
+        }
+        .Midnight => Theme {
+            back: 0x0F1729, field: 0x18223A, picked: 0x1F2B49, tile: 0x2A3859, line: 0x2E3D61, text: 0xF1F5FF, dim: 0x9FB0D0,
+            ..Theme.night(accent)
+        }
+    }
+}
+
+/// The colours to use, given those of the desktop.
+pub fn App.look(a: App, system: Theme) -> Theme {
+    let t: Theme = theme_of(a.settings.style, system)
+    if a.settings.color == 0 { return t }
+    let own: Theme = if t.dark { Theme.night(0) } else { Theme.light(0) }
+    Theme { accent: accent_of(a.settings.color, t.dark), on_accent: own.on_accent, ..t }
+}
+
+pub fn Size.percent(s: Size) -> i32 { match s { .Small => 90, .Normal => 100, .Large => 120 } }
+
+/// One thing to choose on the settings page.
+@derive(Copy, Eq)
+pub enum Choice { Style, Color, Size, Rows, Preview, Place, Keep, Images, Files }
+
+priv struct Card { what: Choice, y: i32, h: i32, symbol: Symbol, title: str, options: Vec<str> }
+
+pub const TABS: [str; 3] = ["General", "Look", "History"]
+
+pub fn App.tab_button(a: App, i: u64) -> Rect { a.rect(60 + i.to_i32() * 88, 14, 84, 36) }
+
+/// The cards of the open tab, apart from those with buttons of their own.
+priv fn App.cards(a: App) -> Vec<Card> {
+    match a.tab {
+        0 => [Card { what: .Place, y: 260, h: 64, symbol: .Place, title: "Open at", options: ["Pointer", "Middle"] }]
+        1 => {
+            let out: Vec<Card> = [
+                Card { what: .Style, y: 72, h: 104, symbol: .Look, title: "Theme", options: ["Automatic", "Light", "Dark", "Black", "Paper", "Midnight"] },
+                Card {
+                    what: .Color, y: 184, h: 88, symbol: .Color, title: "Accent color",
+                    options: ["Automatic", "Blue", "Teal", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Slate"],
+                },
+                Card { what: .Rows, y: 280, h: 64, symbol: .Rows, title: "Rows", options: ["Roomy", "Compact"] },
+                Card { what: .Preview, y: 352, h: 64, symbol: .Preview, title: "Preview on hover", options: [] },
+            ]
+            if a.words.sizes { out.push(Card { what: .Size, y: 424, h: 64, symbol: .Size, title: "Size", options: ["Small", "Normal", "Large"] }) }
+            out
+        }
+        _ => [
+            Card { what: .Keep, y: 72, h: 64, symbol: .History, title: "Remember", options: ["50", "100", "200"] },
+            Card { what: .Images, y: 144, h: 64, symbol: .Picture, title: "Keep copied images", options: [] },
+            Card { what: .Files, y: 216, h: 64, symbol: .File, title: "Keep small files", options: [] },
+        ]
+    }
+}
+
+/// The number of the chosen option. A switch that is on is 1.
+priv fn App.chosen(a: App, what: Choice) -> u64 {
+    let s: Settings = a.settings
+    match what {
+        .Style => {
+            for i in 0..STYLES.len() { if STYLES[i] == s.style { return i } }
+            0
+        }
+        .Color => s.color.to_u64()
+        .Size => match s.size { .Small => 0, .Normal => 1, .Large => 2 }
+        .Rows => if s.compact { 1 } else { 0 }
+        .Preview => if s.preview { 1 } else { 0 }
+        .Place => if s.middle { 1 } else { 0 }
+        .Keep => {
+            for i in 0..KEEPS.len() { if KEEPS[i] == s.keep { return i } }
+            0
+        }
+        .Images => if s.images { 1 } else { 0 }
+        .Files => if s.files { 1 } else { 0 }
+    }
+}
+
+/// Where an option of a card is. A switch is the whole card.
+priv fn App.option_rect(a: App, c: Card, i: u64) -> Rect {
+    let n: i32 = i.to_i32()
+    match c.what {
+        .Style => a.rect(28 + n * 58, c.y + 50, 50, 40)
+        .Color => a.rect(28 + n * 35, c.y + 48, 26, 26)
+        _ => {
+            if c.options.len() == 0 { return a.rect(12, c.y, WIDTH - 24, c.h) }
+            a.rect(376 - (c.options.len().to_i32() - n) * 66, c.y + 16, 66, 32)
+        }
+    }
+}
+
+pub fn App.choice_at(a: App, p: Point) -> Zone {
+    for i in 0..TABS.len() { if a.tab_button(i).holds(p) { return .Tab(i) } }
+    for c in a.cards() {
+        for i in 0..std.num.max(c.options.len(), 1) {
+            if a.option_rect(c, i).holds(p) { return .Option(c.what, i) }
+        }
+    }
+    .Nothing
+}
+
+/// Takes a choice over and saves it. True when the window must be made anew.
+pub fn App.choose(mut a: App, what: Choice, i: u64) -> bool needs { std.sys.Fs } {
+    match what {
+        .Style => { a.settings.style = STYLES[i] }
+        .Color => { a.settings.color = i.to_u32() }
+        .Size => { a.settings.size = match i { 0 => .Small, 1 => .Normal, _ => .Large } }
+        .Rows => { a.settings.compact = i == 1 }
+        .Preview => { a.settings.preview = !a.settings.preview }
+        .Place => { a.settings.middle = i == 1 }
+        .Keep => { a.settings.keep = KEEPS[i] }
+        .Images => { a.settings.images = !a.settings.images }
+        .Files => { a.settings.files = !a.settings.files }
+    }
+    a.note = if save_settings(a.dir, a.settings) { "" } else { "Works now, but could not be saved" }
+    a.stale = true
+    what == .Style || what == .Color || what == .Size
+}
+
+// Drawing
+
+pub fn App.paint_switch(a: App, c: Canvas, y: i32, on: bool) needs { Pen } {
+    let t: Theme = a.theme
+    let knob: Rect = if on { a.rect(358, y + 4, 12, 12) } else { a.rect(340, y + 4, 12, 12) }
+    if on { Pen.fill(c, a.rect(336, y, 40, 20), 10, t.accent) } else { Pen.outline(c, a.rect(336, y, 40, 20), 10, t.dim) }
+    Pen.fill(c, knob, 6, if on { t.on_accent } else { t.dim })
+}
+
+/// A theme as a tiny list. The automatic one is half light, half dark.
+priv fn App.paint_style(a: App, c: Canvas, r: Rect, style: Style) needs { Pen } {
+    let own: Theme = theme_of(if style == .Auto { .Light } else { style }, a.theme)
+    Pen.fill(c, r, 5, own.back)
+    let x: i32 = r.left + a.px(8)
+    if style == .Auto {
+        let night: Theme = theme_of(.Dark, a.theme)
+        let half: Rect = Rect { left: (r.left + r.right) / 2, ..r }
+        Pen.fill(c, half, 5, night.back)
+        Pen.fill(c, Rect { right: half.left + a.px(6), ..half }, 0, night.back)
+    }
+    let accent: u32 = if own.dark == a.theme.dark { a.theme.accent } else { restain(a.theme.accent, own.dark) }
+    Pen.fill(c, Rect { left: x, top: r.top + a.px(10), right: x + a.px(3), bottom: r.top + a.px(30) }, 1, accent)
+    for i in 0..3i32 {
+        let top: i32 = r.top + a.px(11 + i * 7)
+        let color: u32 = if style == .Auto { 0x8A8A8A } else if i == 0 { own.text } else { own.dim }
+        Pen.fill(c, Rect { left: x + a.px(8), top, right: x + a.px(if i == 1 { 34 } else { 26 }), bottom: top + a.px(3) }, 1, color)
+    }
+}
+
+priv fn App.paint_choice(a: App, c: Canvas, card: Card) needs { Pen } {
+    let t: Theme = a.theme
+    let now: u64 = a.chosen(card.what)
+    let tall: bool = card.what == .Style || card.what == .Color
+    let r: Rect = a.rect(12, card.y, WIDTH - 24, card.h)
+    Pen.fill(c, r, 6, t.field)
+    if card.options.len() == 0 && a.hot == .Option(card.what, 0) { Pen.outline(c, r, 6, t.line) } else if !t.dark { Pen.outline(c, r, 6, t.line) }
+    let head: i32 = if tall { 46 } else { card.h }
+    Pen.icon(c, card.symbol, a.rect(20, card.y, 36, head), true, t.text)
+    Pen.text(c, card.title, a.rect(66, card.y, 220, head), .Body, t.text, .Left)
+    if card.options.len() == 0 {
+        a.paint_switch(c, card.y + (card.h - 20) / 2, now == 1)
+        return
+    }
+    if tall { Pen.text(c, card.options[now], a.rect(190, card.y, 178, head), .Small, t.dim, .Right) }
+    if !tall {
+        let first: Rect = a.option_rect(card, 0)
+        Pen.fill(c, Rect { right: a.px(376), ..first }, 5, t.tile)
+    }
+    for i in 0..card.options.len() {
+        let place: Rect = a.option_rect(card, i)
+        let hot: bool = a.hot == .Option(card.what, i)
+        let gap: i32 = a.px(3)
+        let ring: Rect = Rect { left: place.left - gap, top: place.top - gap, right: place.right + gap, bottom: place.bottom + gap }
+        match card.what {
+            .Style => {
+                a.paint_style(c, place, STYLES[i])
+                Pen.outline(c, place, 5, t.line)
+                if i == now || hot { Pen.outline(c, ring, 7, if i == now { t.accent } else { t.dim }) }
+            }
+            .Color => {
+                let color: u32 = if i == 0 { t.tile } else { accent_of(i.to_u32(), t.dark) }
+                Pen.fill(c, place, 13, color)
+                if i == 0 { Pen.text(c, "A", place, .Small, t.text, .Center) }
+                if i == now || hot { Pen.outline(c, ring, 16, if i == now { t.accent } else { t.dim }) }
+            }
+            _ => {
+                if i == now { Pen.fill(c, place, 5, t.accent) } else if hot { Pen.fill(c, place, 5, t.line) }
+                Pen.text(c, card.options[i], place, .Small, if i == now { t.on_accent } else { t.text }, .Center)
+            }
+        }
+    }
+}
+
+/// The tabs, and the cards of the open one.
+pub fn App.paint_choices(a: App, c: Canvas) needs { Pen } {
+    let t: Theme = a.theme
+    for i in 0..TABS.len() {
+        let r: Rect = a.tab_button(i)
+        if a.hot == .Tab(i) { Pen.fill(c, r, 5, t.field) }
+        Pen.text(c, TABS[i], r, .Body, if i == a.tab { t.text } else { t.dim }, .Center)
+        let middle: i32 = (r.left + r.right) / 2
+        if i == a.tab { Pen.fill(c, Rect { left: middle - a.px(12), top: r.bottom - a.px(4), right: middle + a.px(12), bottom: r.bottom - a.px(1) }, 1, t.accent) }
+    }
+    for card in a.cards() { a.paint_choice(c, card) }
+    if a.tab != 0 && !a.note.is_empty() { Pen.text(c, a.note, a.rect(24, HEIGHT - 36, WIDTH - 48, 24), .Small, t.danger, .Left) }
+}

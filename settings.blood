@@ -1,4 +1,4 @@
-/// The shortcut that opens the list.
+/// What each user can choose, and the shortcut that opens the list.
 namespace clip50
 
 pub const MOD_ALT: u32 = 1
@@ -10,8 +10,30 @@ pub const MOD_WIN: u32 = 8
 @derive(Copy, Eq, Show, std.Json)
 pub struct Shortcut { pub mods: u32, pub key: u32 }
 
-@derive(std.Json)
-pub struct Settings { pub shortcut: Shortcut }
+@derive(Copy, Eq, Show, std.Json)
+pub enum Style { Auto, Light, Dark, Black, Paper, Midnight }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Size { Small, Normal, Large }
+
+/// Everything has a standard value, so that a file from an older version still loads.
+@derive(Copy, std.Json)
+pub struct Settings {
+    pub shortcut: Shortcut,
+    pub style: Style = .Auto,
+    /// The accent colour, counted from 1. 0 is the desktop's own.
+    pub color: u32 = 0,
+    pub size: Size = .Normal,
+    pub compact: bool = false,
+    /// Show a preview of the row under the pointer.
+    pub preview: bool = true,
+    /// Open in the middle of the screen, not at the pointer.
+    pub middle: bool = false,
+    /// How many copies to remember.
+    pub keep: u64 = 50,
+    pub images: bool = true,
+    pub files: bool = true,
+}
 
 pub fn Shortcut.standard() -> Shortcut { Shortcut { mods: MOD_CTRL | MOD_ALT, key: 86 } }
 

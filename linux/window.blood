@@ -1,8 +1,11 @@
 /// Clip50's window on Linux.
 ///
-/// It is a plain X window that window managers leave alone. While it is open it holds the
+/// On X11 it is a plain X window that window managers leave alone. While it is open it holds the
 /// keyboard and the mouse, as menus do. The window below therefore keeps the focus all the time,
 /// and pasting only has to let go and press Ctrl+V.
+///
+/// On Wayland ("managed" below) such a window would never get a key, so there it is an ordinary
+/// window without a frame, which closes when it loses the focus.
 namespace clip50
 
 priv const X_KEY_PRESS: i32 = 2
@@ -10,6 +13,8 @@ priv const X_KEY_RELEASE: i32 = 3
 priv const X_BUTTON_PRESS: i32 = 4
 priv const X_BUTTON_RELEASE: i32 = 5
 priv const X_MOTION: i32 = 6
+priv const X_LEAVE: i32 = 8
+priv const X_FOCUS_OUT: i32 = 10
 priv const X_EXPOSE: i32 = 12
 priv const X_SELECTION_CLEAR: i32 = 29
 priv const X_SELECTION_REQUEST: i32 = 30
@@ -22,6 +27,16 @@ priv const LOCKS: [u32; 4] = [0, 2, 16, 18]
 
 struct Desk {
     s: Screen,
+    managed: bool,
+    /// The shortcut is an entry in GNOME's own list.
+    gnome: bool,
+    /// The window of the preview, what it shows now, and the key of that.
+    peek: u64,
+    peeked: Option<Peek>,
+    peek_key: str,
+    /// Where the list is, and the screen it is on.
+    place: Rect,
+    area: Rect,
     conn: u64,
     screen: i32,
     visual: u64,
@@ -79,7 +94,29 @@ priv fn monitor_at(s: Screen, screen: i32, p: Point) -> Rect needs { Xlib, Libc 
     out
 }
 
-priv fn make_desk(d: u64) -> Desk needs { Xlib, Libc, Cairo } {
+/// Tells the desktop what kind of window the list is, for Wayland.
+priv fn describe(d: u64, window: u64) needs { Xlib } {
+    let _ = Xlib.set_words(d, window, atom(d, "_MOTIF_WM_HINTS"), atom(d, "_MOTIF_WM_HINTS"), 32, 0, [2, 0, 0, 0, 0], 5)
+    let _ = Xlib.set_words(d, window, atom(d, "_NET_WM_WINDOW_TYPE"), 4, 32, 0, [atom(d, "_NET_WM_WINDOW_TYPE_DIALOG")], 1)
+    let _ = Xlib.set_words(d, window, atom(d, "WM_PROTOCOLS"), 4, 32, 0, [atom(d, "WM_DELETE_WINDOW")], 1)
+    // Type 31 is a plain string, 67 the property WM_CLASS.
+    let class: Vec<u8> = cstr("clip50")
+    class.append_cloned(cstr("Clip50"))
+    let _ = Xlib.set_bytes(d, window, 67, 31, 8, 0, class, class.len().to_i32())
+}
+
+/// Asks for a fixed place and size, and to stay above other windows. Read when the window opens.
+priv fn describe_place(d: u64, window: u64, r: Rect) needs { Xlib } {
+    let states: Vec<u64> = [atom(d, "_NET_WM_STATE_ABOVE"), atom(d, "_NET_WM_STATE_SKIP_TASKBAR"), atom(d, "_NET_WM_STATE_SKIP_PAGER")]
+    let _ = Xlib.set_words(d, window, atom(d, "_NET_WM_STATE"), 4, 32, 0, states, 3)
+    let w: u64 = (r.right - r.left).to_u64()
+    let h: u64 = (r.bottom - r.top).to_u64()
+    // WM_NORMAL_HINTS (40): place set by the user, smallest and biggest size.
+    let hints: Vec<u64> = [1 | 16 | 32, r.left.to_u64(), r.top.to_u64(), w, h, w, h, w, h, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let _ = Xlib.set_words(d, window, 40, 41, 32, 0, hints, 18)
+}
+
+priv fn make_desk(d: u64, managed: bool) -> Desk needs { Xlib, Libc, Cairo } {
     let screen: i32 = Xlib.default_screen(d)
     let root: u64 = Xlib.root(d)
     let info: Vec<u64> = Vec.filled(8, 0)
@@ -90,12 +127,19 @@ priv fn make_desk(d: u64) -> Desk needs { Xlib, Libc, Cairo } {
     let cursor: u64 = Xlib.font_cursor(d, 68)
     // XSetWindowAttributes: 9 is the event mask, 11 override_redirect, 12 the colormap, 13 the cursor.
     let attrs: Vec<u64> = Vec.filled(14, 0)
-    attrs[9] = 0x40804F
-    attrs[11] = 1
+    attrs[9] = if managed { 0x60806F } else { 0x40804F }
+    attrs[11] = if managed { 0 } else { 1 }
     attrs[12] = Xlib.create_colormap(d, root, visual, 0)
     attrs[13] = cursor
     let window: u64 = Xlib.create_window(d, root, 0, 0, 100, 100, 0, depth, 1, visual, 0x6A0A, attrs)
     let _ = Xlib.store_name(d, window, cstr("Clip50"))
+    if managed { describe(d, window) }
+    // The preview never needs keys, so the desktop can leave it alone everywhere.
+    attrs[9] = 0x8000
+    attrs[11] = 1
+    let peek: u64 = Xlib.create_window(d, root, 0, 0, 100, 100, 0, depth, 1, visual, 0x6A0A, attrs)
+    let _ = Xlib.store_name(d, peek, cstr("Clip50 preview"))
+    let nowhere: Rect = Rect { left: 0, top: 0, right: 0, bottom: 0 }
     let fixes: i32 = 0
     let errors: i32 = 0
     let _ = Xlib.fixes_events(d, mut fixes, mut errors)
@@ -111,14 +155,16 @@ priv fn make_desk(d: u64) -> Desk needs { Xlib, Libc, Cairo } {
     }
     let ic: u64 = if im == 0 { 0 } else { Xlib.create_ic(im, cstr("inputStyle"), 0x408, cstr("clientWindow"), window, 0) }
     Desk {
-        s: Screen { d, root, window, clipboard, inbox: 0 },
+        s: Screen { d, root, window, clipboard, inbox: 0 }, managed, gnome: false,
+        peek, peeked: .None, peek_key: "", place: nowhere, area: nowhere,
         conn: Xlib.connection(d), screen, visual, clear, ic, cursor, fonts: make_pango_fonts(96),
         offer: Offer.none(), fixes, time: 0, paste: false, outside: false, mouse: Point { x: 0, y: 0 }, copies: 0, pressed: 0,
     }
 }
 
 /// Reserves a shortcut. False when another program has it.
-priv fn Desk.take_shortcut(k: Desk, s: Shortcut) -> bool needs { Xlib, Libc } {
+priv fn Desk.take_shortcut(k: Desk, s: Shortcut) -> bool needs { Xlib, Libc, Gio, std.sys.Fs } {
+    if k.gnome { return take_gnome_shortcut(s) }
     let sym: u64 = sym_of_code(s.key)
     let code: u8 = if sym == 0 { 0 } else { Xlib.keycode(k.s.d, sym) }
     if code == 0 { return false }
@@ -136,13 +182,14 @@ priv fn Desk.take_shortcut(k: Desk, s: Shortcut) -> bool needs { Xlib, Libc } {
 }
 
 priv fn Desk.drop_shortcut(k: Desk, s: Shortcut) needs { Xlib } {
+    if k.gnome { return }
     let code: u8 = Xlib.keycode(k.s.d, sym_of_code(s.key))
     if code == 0 { return }
     for lock in LOCKS { let _ = Xlib.ungrab_key(k.s.d, code.to_i32(), x_mods(s.mods) | lock, k.s.root) }
     let _ = Xlib.sync(k.s.d, 0)
 }
 
-priv fn Desk.use_shortcut(k: Desk, mut a: App, s: Shortcut) needs { Xlib, Libc, std.sys.Fs } {
+priv fn Desk.use_shortcut(k: Desk, mut a: App, s: Shortcut) needs { Xlib, Libc, Gio, std.sys.Fs } {
     let old: Shortcut = a.settings.shortcut
     k.drop_shortcut(old)
     let given: bool = k.take_shortcut(s)
@@ -151,7 +198,7 @@ priv fn Desk.use_shortcut(k: Desk, mut a: App, s: Shortcut) needs { Xlib, Libc, 
 }
 
 /// Shows the window beside the mouse pointer, inside that screen.
-priv fn Desk.open(mut k: Desk, mut a: App, page: Page) needs { Xlib, Libc, Cairo, Pen, Gio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn Desk.open(mut k: Desk, mut a: App, page: Page) needs { Xlib, Libc, Cairo, Pen, Gio, Pixbuf, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let root: u64 = 0
     let child: u64 = 0
     let p: Point = Point { x: 0, y: 0 }
@@ -165,7 +212,7 @@ priv fn Desk.open(mut k: Desk, mut a: App, page: Page) needs { Xlib, Libc, Cairo
     p.y = y
     k.mouse = p
     k.outside = false
-    let dpi: i32 = screen_dpi(k.s.d)
+    let dpi: i32 = screen_dpi(k.s.d) * a.settings.size.percent() / 100
     if dpi != a.dpi || k.fonts[0] == 0 {
         a.dpi = dpi
         free_pango_fonts(k.fonts)
@@ -176,37 +223,102 @@ priv fn Desk.open(mut k: Desk, mut a: App, page: Page) needs { Xlib, Libc, Cairo
     let h: i32 = a.px(HEIGHT)
     let left: i32 = std.num.max(area.left, std.num.min(p.x, area.right - w))
     let top: i32 = std.num.max(area.top, std.num.min(p.y, area.bottom - h))
-    a.theme = linux_theme()
+    if a.visible {
+        // A new look keeps the window where it is.
+        left = std.num.max(area.left, std.num.min(k.place.left, area.right - w))
+        top = std.num.max(area.top, std.num.min(k.place.top, area.bottom - h))
+    } else if k.managed || a.settings.middle {
+        // Wayland does not tell where the pointer is.
+        left = (area.left + area.right - w) / 2
+        top = (area.top + area.bottom - h) / 2
+    }
+    k.area = area
+    k.place = Rect { left, top, right: left + w, bottom: top + h }
+    make_x_thumbs(a)
+    a.theme = a.look(linux_theme())
     a.starts = starts_at_sign_in()
     a.show(page)
     let _ = Xlib.move_resize(k.s.d, k.s.window, left, top, w.to_u32(), h.to_u32())
+    if k.managed { describe_place(k.s.d, k.s.window, k.place) }
     let _ = Xlib.map_raised(k.s.d, k.s.window)
     let _ = Xlib.sync(k.s.d, 0)
     // Whatever opened Clip50, such as an app menu, may still hold them for a moment.
     let keys: bool = false
     let mouse: bool = false
-    for _ in 0..100u64 {
+    for _ in 0..if k.managed { 0u64 } else { 100 } {
         if !keys { keys = Xlib.grab_keyboard(k.s.d, k.s.window, 0, 1, 1, 0) == 0 }
         if !mouse { mouse = Xlib.grab_pointer(k.s.d, k.s.window, 0, 0x4C, 1, 1, 0, k.cursor, 0) == 0 }
         if keys && mouse { break }
         let _ = Libc.sleep_us(10000)
     }
     if k.ic != 0 { Xlib.focus_ic(k.ic) }
-    k.paint(a)
+    k.paint(a, k.s.window)
 }
 
 priv fn Desk.hide(k: Desk, mut a: App) needs { Xlib } {
     a.hidden()
     let _ = Xlib.ungrab_pointer(k.s.d, 0)
     let _ = Xlib.ungrab_keyboard(k.s.d, 0)
+    let _ = Xlib.unmap(k.s.d, k.peek)
     let _ = Xlib.unmap(k.s.d, k.s.window)
     let _ = Xlib.sync(k.s.d, 0)
 }
 
-priv fn Desk.paint(k: Desk, a: App) needs { Xlib, Cairo, Pen } {
+/// Opens, moves or closes the preview so that it fits the row under the pointer.
+priv fn Desk.show_peek(mut k: Desk, a: App) needs { Xlib, Cairo, Pen, Pixbuf, std.sys.Fs } {
+    let key: str = a.peek_key()
+    if key == k.peek_key { return }
+    k.peek_key = key.clone()
+    k.peeked = .None
+    if key.is_empty() {
+        let _ = Xlib.unmap(k.s.d, k.peek)
+        let _ = Xlib.flush(k.s.d)
+        return
+    }
+    let it: Item = a.peeked()
+    let picture: str = it.picture(a.dir)
+    if it.kind == .Files && !picture.is_empty() {
+        // Cairo reads PNG only, so other kinds get a PNG that is big enough for the preview.
+        let big: str = "${item_dir(a.dir, it.folder)}/big.png"
+        if !(std.sys.Fs.exists(big) ?? false) { let _ = shrink_picture(picture, big, 900, 900) }
+        picture = big
+    }
+    let size: Point = Point { x: 0, y: 0 }
+    if !picture.is_empty() {
+        let image: u64 = Cairo.load_png(cstr(picture))
+        if Cairo.surface_status(image) == 0 { size = Point { x: Cairo.image_width(image), y: Cairo.image_height(image) } }
+        Cairo.free_surface(image)
+    }
+    let scrap: u64 = Cairo.image(0, 1, 1)
+    let c: u64 = Cairo.create(scrap)
+    let p: Peek = a.make_peek(Canvas { main: c, shapes: 0, dpi: a.dpi, fonts: k.fonts }, it, picture, size)
+    Cairo.destroy(c)
+    Cairo.free_surface(scrap)
+    if a.peek_place(p, k.place, k.area) is .Some(at) {
+        let _ = Xlib.move_resize(k.s.d, k.peek, at.x, at.y, p.w.to_u32(), p.h.to_u32())
+        let _ = Xlib.map_raised(k.s.d, k.peek)
+        k.peeked = .Some(move p)
+        k.paint(a, k.peek)
+    } else {
+        let _ = Xlib.unmap(k.s.d, k.peek)
+        let _ = Xlib.flush(k.s.d)
+    }
+}
+
+/// Small pictures for copied picture files, such as photos.
+priv fn make_x_thumbs(a: App) needs { Pixbuf, std.sys.Fs } {
+    for it in a.without_thumb() { let _ = shrink_picture(it.picture(a.dir), it.thumb(a.dir), 240, 160) }
+}
+
+/// Draws the list, or the preview when `window` is its window.
+priv fn Desk.paint(k: Desk, a: App, window: u64) needs { Xlib, Cairo, Pen } {
     let w: i32 = a.px(WIDTH)
     let h: i32 = a.px(HEIGHT)
-    let surface: u64 = Cairo.on_window(k.s.d, k.s.window, k.visual, w, h)
+    if window == k.peek && k.peeked is .Some(p) {
+        w = p.w
+        h = p.h
+    }
+    let surface: u64 = Cairo.on_window(k.s.d, window, k.visual, w, h)
     let main: u64 = Cairo.create(surface)
     // Only a desktop that blends windows can show round corners.
     let round: bool = k.clear && Xlib.selection_owner(k.s.d, atom(k.s.d, "_NET_WM_CM_S${k.screen}")) != 0
@@ -215,7 +327,7 @@ priv fn Desk.paint(k: Desk, a: App) needs { Xlib, Cairo, Pen } {
     let c: Canvas = Canvas { main, shapes: 0, dpi: a.dpi, fonts: k.fonts }
     Cairo.push_group(main)
     Pen.fill(c, all, radius, a.theme.back)
-    a.paint(c)
+    if window == k.s.window { a.paint(c) } else if k.peeked is .Some(p) { a.paint_peek(c, p) }
     Pen.outline(c, all, radius, a.theme.line)
     Cairo.pop_group(main)
     // 1 replaces what was there, see-through corners included.
@@ -253,13 +365,42 @@ priv fn Desk.paste_item(mut k: Desk, mut a: App, it: Item) needs { Xlib, Libc, s
     }
     a.keep(it)
     k.hide(mut a)
-    if k.paste { press_paste(s) }
+    if !k.paste { return }
+    if k.managed {
+        // The window below gets the focus back in its own time. Only X11 programs can be sent
+        // keys; in the others the user presses Ctrl+V.
+        for _ in 0..50u64 {
+            if focused_window(s) != 0 { break }
+            let _ = Libc.sleep_us(10000)
+        }
+        if focused_window(s) == 0 { return }
+    }
+    press_paste(s)
+}
+
+/// The X11 window that has the focus, other than Clip50's own. 0 when there is none.
+priv fn focused_window(s: Screen) -> u64 needs { Xlib, Libc } {
+    let active: Vec<u64> = ids_of(read_property(s.d, s.root, atom(s.d, "_NET_ACTIVE_WINDOW"), false, 64).data)
+    if active.len() == 0 || active[0] == s.window { 0 } else { active[0] }
+}
+
+/// Whether the list no longer has the keyboard. While a window opens, the desktop can take it
+/// away and give it back at once.
+priv fn lost_focus(s: Screen) -> bool needs { Xlib, Libc } {
+    for _ in 0..12u64 {
+        let now: u64 = 0
+        let revert: i32 = 0
+        let _ = Xlib.input_focus(s.d, mut now, mut revert)
+        if now == s.window { return false }
+        let _ = Libc.sleep_us(10000)
+    }
+    true
 }
 
 priv fn is_terminal(s: Screen) -> bool needs { Xlib, Libc } {
-    let active: Vec<u64> = ids_of(read_property(s.d, s.root, atom(s.d, "_NET_ACTIVE_WINDOW"), false, 64).data)
-    if active.len() == 0 || active[0] == 0 { return false }
-    let class: str = std.text.ascii_lower_str(std.text.from_utf8_lossy(read_property(s.d, active[0], atom(s.d, "WM_CLASS"), false, 1024).data))
+    let active: u64 = focused_window(s)
+    if active == 0 { return false }
+    let class: str = std.text.ascii_lower_str(std.text.from_utf8_lossy(read_property(s.d, active, atom(s.d, "WM_CLASS"), false, 1024).data))
     for name in ["term", "konsole", "kitty", "alacritty", "tilix", "ghostty", "ptyxis", "guake", "yakuake", "tilda", "kgx", "org.gnome.console"] {
         if class.contains(name) { return true }
     }
@@ -292,7 +433,7 @@ priv fn press_paste(s: Screen) needs { Xlib, Libc } {
 }
 
 /// Carries out what the app asked for. Returns `true` when Clip50 should quit.
-priv fn Desk.answer(mut k: Desk, mut a: App, want: Want) -> bool needs { Xlib, Libc, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn Desk.answer(mut k: Desk, mut a: App, want: Want) -> bool needs { Xlib, Libc, Cairo, Pen, Gio, Pixbuf, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     match want {
         .Nothing => {}
         .Hide => k.hide(mut a)
@@ -303,6 +444,7 @@ priv fn Desk.answer(mut k: Desk, mut a: App, want: Want) -> bool needs { Xlib, L
             a.starts = starts_at_sign_in()
             a.say(if done { "" } else { "Could not change this" })
         }
+        .Restyle => k.open(mut a, .Settings)
         .Quit => { return true }
     }
     false
@@ -324,7 +466,7 @@ priv fn key_of_code(code: u32) -> Key {
 }
 
 /// Handles a key. The event is an XKeyEvent: 7 time, 10 modifiers and key code.
-priv fn Desk.on_key(mut k: Desk, mut a: App, mut e: Vec<u64>) -> bool needs { Xlib, Libc, Cairo, Pen, Gio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn Desk.on_key(mut k: Desk, mut a: App, mut e: Vec<u64>) -> bool needs { Xlib, Libc, Cairo, Pen, Gio, Pixbuf, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let state: u32 = low(e[10]).to_u32()
     let code: u32 = code_of_sym(Xlib.keysym(k.s.d, high(e[10]).to_u8(), 0, 0))
     let s: Shortcut = Shortcut { mods: mods_of_x(state), key: code }
@@ -374,21 +516,24 @@ priv fn Desk.on_key(mut k: Desk, mut a: App, mut e: Vec<u64>) -> bool needs { Xl
 }
 
 /// Looks at a new copy that another program made.
-priv fn Desk.capture(mut k: Desk, mut a: App, time: u64) needs { Xlib, Libc, Cairo, std.sys.Fs, std.sys.Clock } {
+priv fn Desk.capture(mut k: Desk, mut a: App, time: u64) needs { Xlib, Libc, Cairo, Pixbuf, std.sys.Fs, std.sys.Clock } {
     let dir: str = a.dir.clone()
     k.copies += 1
     let s: Screen = Screen { inbox: atom(k.s.d, "CLIP50_INBOX_${k.copies % 32}"), ..k.s }
     let item: Option<Item> = match move read_x_clipboard(s, time) {
         .Nothing => .None,
         .Text(text) => .Some(Item.of_text(text)),
-        .Files(paths) => keep_files(dir, paths),
-        .Png(png) => keep_x_image(dir, png),
+        .Files(paths) => if a.settings.files { keep_files(dir, paths) } else { .None },
+        .Png(png) => if a.settings.images { keep_x_image(dir, png) } else { .None },
     }
-    if item is .Some(found) { a.keep(found) }
+    if item is .Some(found) {
+        a.keep(found)
+        make_x_thumbs(a)
+    }
 }
 
 /// Handles one event. Returns `true` when Clip50 should quit.
-priv fn Desk.handle(mut k: Desk, mut a: App, mut e: Vec<u64>) -> bool needs { Xlib, Libc, Cairo, Pen, Gio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn Desk.handle(mut k: Desk, mut a: App, mut e: Vec<u64>) -> bool needs { Xlib, Libc, Cairo, Pen, Gio, Pixbuf, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let kind: i32 = low(e[0])
     let s: Screen = k.s
     if kind == k.fixes {
@@ -435,16 +580,28 @@ priv fn Desk.handle(mut k: Desk, mut a: App, mut e: Vec<u64>) -> bool needs { Xl
                 a.hover(at)
             }
         }
-        X_EXPOSE => { a.stale = true }
+        X_EXPOSE => { if e[4] == k.peek { k.paint(a, k.peek) } else { a.stale = true } }
+        X_LEAVE => { a.hover(Point { x: -1, y: -1 }) }
+        // XFocusChangeEvent: 5 is the mode. 1 and 2 only mean that a shortcut is being pressed.
+        X_FOCUS_OUT => { if a.visible && (low(e[5]) == 0 || low(e[5]) == 3) && lost_focus(s) { k.hide(mut a) } }
         X_SELECTION_REQUEST => { k.offer.serve(s, e) }
         X_SELECTION_CLEAR => { if e[5] == s.clipboard { k.offer.forms = [] } }
         // XPropertyEvent: 7 is the state, 1 means deleted.
         X_PROPERTY => { if low(e[7]) == 1 { k.offer.send_more(s, e[4], e[5]) } }
         // The program was started again: that means "open".
         X_CLIENT_MESSAGE => {
-            if e[5] == atom(s.d, "CLIP50_OPEN") && !a.visible {
-                k.paste = true
-                k.open(mut a, .List)
+            if e[5] == atom(s.d, "WM_PROTOCOLS") {
+                if a.visible { k.hide(mut a) }
+            } else if e[5] == atom(s.d, "CLIP50_OPEN") {
+                if !a.visible {
+                    k.paste = true
+                    k.open(mut a, .List)
+                } else if a.capturing {
+                    a.stop_capturing()
+                } else if k.gnome {
+                    // GNOME's shortcut starts Clip50 again, so this is its second press.
+                    k.hide(mut a)
+                }
             }
         }
         X_MAPPING => {
@@ -477,19 +634,21 @@ priv fn wake_other(d: u64, quiet: bool) -> bool needs { Xlib } {
     true
 }
 
-pub fn run_linux(dir: str, quiet: bool) -> u8 needs { Xlib, Libc, Cairo, Pen, Gio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn run_linux(dir: str, quiet: bool) -> u8 needs { Xlib, Libc, Cairo, Pen, Gio, Pixbuf, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let _ = Libc.locale(6, cstr(""))
     let d: u64 = Xlib.open_display(0)
     if d == 0 { return 2 }
     ignore_x_errors()
     if wake_other(d, quiet) { return 0 }
-    let k: Desk = make_desk(d)
+    let k: Desk = make_desk(d, on_wayland())
+    k.gnome = has_gnome_shortcuts()
     let _ = Xlib.own_selection(d, atom(d, "CLIP50_RUNNING"), k.s.window, 0)
     let words: Words = Words {
         startup: "Start when I sign in",
-        hint: if on_wayland() { "On Wayland, add a system shortcut for Clip50" } else { "or open Clip50 from the app menu" },
+        hint: if k.gnome { "On Wayland, some apps need Ctrl + V after picking" } else if k.managed { "Add a system shortcut that runs clip50" } else { "or open Clip50 from the app menu" },
         modifiers: "Add Ctrl, Alt or Win to that key",
         quit: true,
+        sizes: true,
     }
     let a: App = App.start(dir, words, linux_theme())
     a.label = shortcut_words(a.settings.shortcut)
@@ -505,12 +664,14 @@ pub fn run_linux(dir: str, quiet: bool) -> u8 needs { Xlib, Libc, Cairo, Pen, Gi
     while true {
         if a.stale && a.visible {
             a.stale = false
-            k.paint(a)
+            k.paint(a, k.s.window)
         }
+        k.show_peek(a)
         let _ = Xlib.next_event(d, mut e)
         if Xlib.filter_event(mut e, 0) != 0 { continue }
         if k.handle(mut a, mut e) { break }
     }
     k.hide(mut a)
+    if k.gnome { drop_gnome_shortcut() }
     0
 }

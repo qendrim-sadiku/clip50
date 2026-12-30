@@ -1,0 +1,146 @@
+/// The preview: a bigger view of the item under the pointer, in a window of its own beside the
+/// list. The system part makes that window and says how big the picture is.
+namespace clip50
+
+// Sizes at 100% scaling.
+priv const PEEK_WIDTH: i32 = 360
+priv const PEEK_HEIGHT: i32 = 440
+priv const EDGE: i32 = 14
+priv const LINE: i32 = 20
+priv const MOST_LINES: u64 = 20
+/// Space between the list and the preview.
+pub const PEEK_GAP: i32 = 8
+
+/// What the preview shows, laid out for one screen scaling.
+pub struct Peek { picture: str, shown: Point, lines: Vec<str>, caption: str, pub w: i32, pub h: i32 }
+
+pub fn is_picture_name(name: str) -> bool {
+    let low: str = std.text.ascii_lower_str(name)
+    for end in [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp"] {
+        if low.ends_with(end) { return true }
+    }
+    false
+}
+
+/// The picture file of an item: a copied image, or the first copied file when it is a picture.
+/// Empty when there is none.
+pub fn Item.picture(it: Item, dir: str) -> str {
+    if it.kind == .Image { return "${item_dir(dir, it.folder)}/image.png" }
+    if it.kind == .Files {
+        let files: Vec<str> = stored_files(dir, it)
+        if files.len() > 0 && is_picture_name(files[0]) { return files[0].clone() }
+    }
+    ""
+}
+
+pub fn Item.thumb(it: Item, dir: str) -> str { "${item_dir(dir, it.folder)}/thumb.png" }
+
+/// Copied picture files that have no small picture for the list yet.
+pub fn App.without_thumb(a: App) -> Vec<Item> needs { std.sys.Fs } {
+    let out: Vec<Item> = []
+    for it in a.history.items {
+        if it.kind != .Files || it.picture(a.dir).is_empty() { continue }
+        if !(std.sys.Fs.exists(it.thumb(a.dir)) ?? true) { out.push(it.clone()) }
+    }
+    out
+}
+
+/// Names what the preview must show now. Empty means no preview.
+pub fn App.peek_key(a: App) -> str {
+    if !a.peek || !a.visible || a.page != .List || a.picked >= a.hits.len() { return "" }
+    "${a.hits[a.picked]}/${a.history.items[a.hits[a.picked]].at}/${a.dpi}"
+}
+
+/// The item under the pointer. Ask only when `peek_key` is not empty.
+pub fn App.peeked(a: App) -> Item { a.history.items[a.hits[a.picked]].clone() }
+
+/// How many bytes of `line` fit in `width`, ending after a space where possible.
+priv fn fitting(c: Canvas, line: str, width: i32) -> u64 needs { Pen } {
+    let most: u64 = line.floor_char_boundary(std.num.min(line.len(), 300))
+    if most == line.len() && Pen.width(c, line, .Body) <= width { return most }
+    let low: u64 = 0
+    let high: u64 = most
+    while high - low > 1 {
+        let middle: u64 = line.floor_char_boundary((low + high) / 2)
+        if middle <= low { break }
+        if Pen.width(c, line[0..middle], .Body) <= width { low = middle } else { high = middle }
+    }
+    if low == 0 { return most }
+    for back in 0..low {
+        if line.byte(low - 1 - back) == 32 && back + 1 < low { return low - back }
+    }
+    low
+}
+
+/// Breaks a text into lines that fit. A longer text ends with "…".
+pub fn wrap(c: Canvas, text: str, width: i32, most: u64) -> Vec<str> needs { Pen } {
+    let end: u64 = text.floor_char_boundary(std.num.min(text.len(), 8000))
+    let start: str = text[0..end].clone()
+    let whole: str = start.replace("\r", "").replace("\t", "    ")
+    let clean: str = whole.trim_end().clone()
+    let cut: bool = end < text.len()
+    let out: Vec<str> = []
+    for line in clean.split("\n") {
+        // Blank lines at the start say nothing.
+        if out.len() == 0 && line.trim().is_empty() { continue }
+        let rest: str = line.clone()
+        while true {
+            if out.len() == most {
+                out[most - 1] = "${out[most - 1].trim_end()} …"
+                return out
+            }
+            let n: u64 = fitting(c, rest, width)
+            out.push(rest[0..n].clone())
+            if n >= rest.len() { break }
+            rest = rest[n..rest.len()].clone()
+        }
+    }
+    if cut && out.len() > 0 { out.push("…") }
+    out
+}
+
+/// Lays out the preview. `size` is the size of the picture, or zero when there is none to show.
+pub fn App.make_peek(a: App, c: Canvas, it: Item, picture: str, size: Point) -> Peek needs { Pen } {
+    let edges: i32 = a.px(EDGE) * 2
+    if size.x > 0 && size.y > 0 {
+        let shown: Point = fit(size, a.px(PEEK_WIDTH), a.px(PEEK_HEIGHT))
+        let caption: str = if it.kind == .Files { it.label() } else { it.detail(a.now) }
+        return Peek {
+            picture: picture.clone(), shown, lines: [], caption,
+            w: std.num.max(shown.x, a.px(200)) + edges, h: shown.y + edges + a.px(26),
+        }
+    }
+    let lines: Vec<str> = wrap(c, it.text, a.px(PEEK_WIDTH), MOST_LINES)
+    let h: i32 = lines.len().to_i32() * a.px(LINE) + edges
+    // Short texts get a small window.
+    let w: i32 = a.px(80)
+    for line in lines { w = std.num.max(w, std.num.min(Pen.width(c, line, .Body), a.px(PEEK_WIDTH))) }
+    Peek { picture: "", shown: size, lines, caption: "", w: w + edges, h }
+}
+
+/// Where the preview goes: beside the list, level with the row, inside the screen. `None` when
+/// neither side has room.
+pub fn App.peek_place(a: App, p: Peek, list: Rect, screen: Rect) -> Option<Point> {
+    let gap: i32 = a.px(PEEK_GAP)
+    let x: i32 = list.right + gap
+    if x + p.w > screen.right { x = list.left - gap - p.w }
+    if x < screen.left { return .None }
+    let row: i32 = list.top + a.px(HEADER + (a.picked - a.top).to_i32() * a.row_height())
+    .Some(Point { x, y: std.num.max(screen.top, std.num.min(row, screen.bottom - p.h)) })
+}
+
+/// Draws the preview. The system part has already filled the background.
+pub fn App.paint_peek(a: App, c: Canvas, p: Peek) needs { Pen } {
+    let edge: i32 = a.px(EDGE)
+    if !p.picture.is_empty() {
+        let left: i32 = (p.w - p.shown.x) / 2
+        let _ = Pen.photo(c, p.picture, Rect { left, top: edge, right: left + p.shown.x, bottom: edge + p.shown.y }, 4, a.theme.line)
+        Pen.text(c, p.caption, Rect { left: edge, top: p.h - a.px(34), right: p.w - edge, bottom: p.h - a.px(8) }, .Small, a.theme.dim, .Center)
+        return
+    }
+    for i in 0..p.lines.len() {
+        let top: i32 = edge + i.to_i32() * a.px(LINE)
+        // A little wider than measured, so that rounding never cuts a line that fits.
+        Pen.text(c, p.lines[i], Rect { left: edge, top, right: p.w - edge / 2, bottom: top + a.px(LINE) }, .Body, a.theme.text, .Left)
+    }
+}

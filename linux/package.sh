@@ -1,6 +1,7 @@
 #!/bin/bash
 # Tests, builds and packages Clip50 on Linux. Needs Blood, Clang and ImageMagick, and the
-# development files of libx11, libxfixes, libxtst, libxrandr, libcairo2 and libpango1.0.
+# development files of libx11, libxfixes, libxtst, libxrandr, libcairo2, libpango1.0
+# and libgdk-pixbuf-2.0.
 # Usage: linux/package.sh OUTPUT_FOLDER
 set -e
 out=$(realpath "$1"); cd "$(dirname "$0")/.."
@@ -24,7 +25,7 @@ Maintainer: Clip50
 Section: utils
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.34), libx11-6, libx11-xcb1, libxcb1, libxfixes3, libxtst6, libxrandr2, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libglib2.0-0t64 | libglib2.0-0
+Depends: libc6 (>= 2.34), libx11-6, libx11-xcb1, libxcb1, libxfixes3, libxtst6, libxrandr2, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libgdk-pixbuf-2.0-0, libglib2.0-0t64 | libglib2.0-0
 Description: Clipboard history
  Remembers the last 50 texts, images and small files you copied.
 EOF

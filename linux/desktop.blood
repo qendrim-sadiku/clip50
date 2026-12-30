@@ -17,19 +17,11 @@ pub fn on_wayland() -> bool needs { std.sys.Env } {
     (std.sys.Env.var("XDG_SESSION_TYPE") ?? "") == "wayland" || !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty()
 }
 
-/// The accent colours GNOME offers, lighter ones for dark mode.
+/// The accent colours GNOME offers, in the order of `accent_of`.
 priv fn gnome_accent(name: str, dark: bool) -> u32 {
-    match name {
-        "teal" => if dark { 0x5BC8D0 } else { 0x007184 }
-        "green" => if dark { 0x78D08A } else { 0x15772E }
-        "yellow" => if dark { 0xF5C211 } else { 0x905300 }
-        "orange" => if dark { 0xFF9C5B } else { 0xB62200 }
-        "red" => if dark { 0xFF8888 } else { 0xC00023 }
-        "pink" => if dark { 0xF29BC2 } else { 0xA2326C }
-        "purple" => if dark { 0xD49BE8 } else { 0x8939A4 }
-        "slate" => if dark { 0xA9BACB } else { 0x526678 }
-        _ => if dark { 0x7CB8FF } else { 0x0461BE }
-    }
+    let names: Vec<str> = ["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"]
+    for i in 0..names.len() { if names[i] == name { return accent_of(i.to_u32() + 1, dark) } }
+    accent_of(1, dark)
 }
 
 priv fn gnome_setting(key: str) -> str needs { Gio, Libc } {
@@ -71,6 +63,101 @@ pub fn linux_theme() -> Theme needs { Gio, Libc, std.sys.Env, std.sys.Fs } {
     let dark: bool = scheme.is_empty() || scheme == "prefer-dark" || (scheme != "prefer-light" && gtk.contains("dark"))
     let accent: u32 = gnome_accent(gnome_setting("accent-color"), dark)
     if dark { Theme.night(accent) } else { Theme.light(accent) }
+}
+
+// The shortcut on Wayland. Programs cannot reserve keys there, so GNOME gets an entry in its own
+// list of shortcuts, which starts Clip50 again; that opens the one already running.
+
+priv const GNOME_KEYS: str = "org.gnome.settings-daemon.plugins.media-keys"
+priv const GNOME_ENTRY: str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/clip50/"
+
+pub fn has_gnome_shortcuts() -> bool needs { Gio, std.sys.Env } {
+    if !on_wayland() || !(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") { return false }
+    let source: u64 = Gio.schemas()
+    if source == 0 { return false }
+    let schema: u64 = Gio.schema(source, cstr(GNOME_KEYS), 1)
+    if schema == 0 { return false }
+    Gio.free_schema(schema)
+    true
+}
+
+/// The places of all the user's own shortcuts, out of GNOME's list `['/a/', '/b/']`.
+pub fn entries_of(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in list.split("'") { if part.starts_with("/") { out.push(part.clone()) } }
+    out
+}
+
+priv fn gnome_entries(settings: u64) -> Vec<str> needs { Gio, Libc } {
+    let value: u64 = Gio.value(settings, cstr("custom-keybindings"))
+    let p: u64 = Gio.print(value, 0)
+    let list: str = text_at(p)
+    Gio.free(p)
+    Gio.free_value(value)
+    entries_of(list)
+}
+
+priv fn save_gnome_entries(settings: u64, entries: Vec<str>) needs { Gio } {
+    let list: str = if entries.len() == 0 { "@as []" } else { "['${std.text.join(entries, "', '")}']" }
+    let value: u64 = Gio.parse(0, cstr(list), 0, 0, 0)
+    if value == 0 { return }
+    let _ = Gio.set_value(settings, cstr("custom-keybindings"), value)
+    Gio.free_value(value)
+}
+
+priv fn gnome_entry(path: str) -> u64 needs { Gio } { Gio.settings_at(cstr("$GNOME_KEYS.custom-keybinding"), cstr(path)) }
+
+/// A shortcut as GNOME writes it, such as `<Control><Alt>v`.
+pub fn gnome_binding(mods: u32, key: str) -> str {
+    let out: str = ""
+    if (mods & MOD_CTRL) != 0 { out.push("<Control>") }
+    if (mods & MOD_ALT) != 0 { out.push("<Alt>") }
+    if (mods & MOD_SHIFT) != 0 { out.push("<Shift>") }
+    if (mods & MOD_WIN) != 0 { out.push("<Super>") }
+    "$out$key"
+}
+
+/// Gives GNOME the shortcut. False when another of the user's own shortcuts has it.
+pub fn take_gnome_shortcut(s: Shortcut) -> bool needs { Gio, Libc, Xlib, std.sys.Fs } {
+    let key: str = text_at(Xlib.sym_name(sym_of_code(s.key)))
+    let program: str = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    if key.is_empty() || program.is_empty() { return false }
+    let binding: str = gnome_binding(s.mods, key)
+    let settings: u64 = Gio.settings(cstr(GNOME_KEYS))
+    let entries: Vec<str> = gnome_entries(settings)
+    let free: bool = true
+    for path in entries {
+        if path == GNOME_ENTRY { continue }
+        let other: u64 = gnome_entry(path)
+        let p: u64 = Gio.string(other, cstr("binding"))
+        if std.text.ascii_lower_str(text_at(p).replace("<Primary>", "<Control>")) == std.text.ascii_lower_str(binding) { free = false }
+        Gio.free(p)
+        Gio.unref(other)
+    }
+    if free {
+        let own: u64 = gnome_entry(GNOME_ENTRY)
+        let _ = Gio.set_string(own, cstr("name"), cstr("Clip50"))
+        let _ = Gio.set_string(own, cstr("command"), cstr("'${program.replace("'", "'\\''")}'"))
+        let _ = Gio.set_string(own, cstr("binding"), cstr(binding))
+        Gio.unref(own)
+        if !entries.contains(GNOME_ENTRY) {
+            entries.push(GNOME_ENTRY.clone())
+            save_gnome_entries(settings, entries)
+        }
+        Gio.sync()
+    }
+    Gio.unref(settings)
+    free
+}
+
+/// Takes the entry out again, when Clip50 quits.
+pub fn drop_gnome_shortcut() needs { Gio, Libc } {
+    let settings: u64 = Gio.settings(cstr(GNOME_KEYS))
+    let left: Vec<str> = []
+    for path in gnome_entries(settings) { if path != GNOME_ENTRY { left.push(path.clone()) } }
+    save_gnome_entries(settings, left)
+    Gio.sync()
+    Gio.unref(settings)
 }
 
 priv fn startup_file() -> str needs { std.sys.Env } {

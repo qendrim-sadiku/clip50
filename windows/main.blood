@@ -26,6 +26,13 @@ priv const TIMER_TRAY: u64 = 2
 /// The parts of Clip50 that only Windows has.
 struct Window {
     hwnd: u64,
+    /// The window of the preview, what it shows now, and the key of that.
+    peek: u64,
+    peeked: Option<Peek>,
+    peek_key: str,
+    /// Where the list is, and the part of that screen windows may use.
+    place: Rect,
+    work: Rect,
     icon: u64,
     /// The window that was active when the list opened; pasting goes there. 0 when unknown.
     target: u64,
@@ -44,11 +51,19 @@ priv fn Window.capture(mut w: Window, mut a: App) needs { Win, std.sys.Fs, std.s
     let item: Option<Item> = match move read_clipboard(w.hwnd) {
         .Nothing => .None,
         .Text(text) => .Some(Item.of_text(text)),
-        .Files(paths) => keep_files(dir, paths),
-        .Png(png) => keep_image(dir, png),
-        .Picture(image) => keep_picture(dir, image),
+        .Files(paths) => if a.settings.files { keep_files(dir, paths) } else { .None },
+        .Png(png) => if a.settings.images { keep_image(dir, png) } else { .None },
+        .Picture(image) => if a.settings.images { keep_picture(dir, image) } else { .None },
     }
-    if item is .Some(found) { a.keep(found) }
+    if item is .Some(found) {
+        a.keep(found)
+        make_thumbs(a)
+    }
+}
+
+/// Small pictures for copied picture files, such as photos.
+priv fn make_thumbs(a: App) needs { Win, std.sys.Fs } {
+    for it in a.without_thumb() { let _ = make_thumb(it.picture(a.dir), it.thumb(a.dir)) }
 }
 
 priv fn keep_image(dir: str, png: Vec<u8>) -> Option<Item> needs { Win, std.sys.Fs } {
@@ -94,16 +109,19 @@ priv fn dress(hwnd: u64, dark: bool) needs { Win } {
 }
 
 /// Shows the window beside the mouse pointer, inside that screen's work area.
-priv fn Window.open(mut w: Window, mut a: App, page: Page, target: u64) needs { Win, std.sys.Clock } {
+priv fn Window.open(mut w: Window, mut a: App, page: Page, target: u64) needs { Win, std.sys.Fs, std.sys.Clock } {
     let p: Point = Point { x: 0, y: 0 }
     let _ = Win.cursor_pos(mut p)
     w.mouse = p
+    // A new look keeps the window where it is.
+    let again: bool = a.visible
+    if again { p = Point { x: w.place.left, y: w.place.top } }
     let empty: Rect = Rect { left: 0, top: 0, right: 0, bottom: 0 }
     let info: MonitorInfo = MonitorInfo { size: 40, monitor: empty, work: empty, flags: 0 }
     let _ = Win.monitor_info(Win.monitor_at(p, 2), mut info)
     // Moving there first makes Windows report that screen's scaling.
-    let _ = Win.set_window_pos(w.hwnd, -1, info.work.left, info.work.top, 0, 0, 0x0011)
-    let dpi: i32 = Win.dpi_for_window(w.hwnd).to_i32()
+    if !again { let _ = Win.set_window_pos(w.hwnd, -1, info.work.left, info.work.top, 0, 0, 0x0011) }
+    let dpi: i32 = Win.dpi_for_window(w.hwnd).to_i32() * a.settings.size.percent() / 100
     if dpi > 0 && dpi != a.dpi {
         a.dpi = dpi
         free_fonts(w.fonts)
@@ -111,11 +129,18 @@ priv fn Window.open(mut w: Window, mut a: App, page: Page, target: u64) needs { 
     }
     let width: i32 = a.px(WIDTH)
     let height: i32 = a.px(HEIGHT)
+    if a.settings.middle && !again {
+        p = Point { x: (info.work.left + info.work.right - width) / 2, y: (info.work.top + info.work.bottom - height) / 2 }
+    }
     let x: i32 = std.num.max(info.work.left, std.num.min(p.x, info.work.right - width))
     let y: i32 = std.num.max(info.work.top, std.num.min(p.y, info.work.bottom - height))
-    a.theme = windows_theme()
+    a.theme = a.look(windows_theme())
     a.starts = starts_with_windows()
     dress(w.hwnd, a.theme.dark)
+    dress(w.peek, a.theme.dark)
+    make_thumbs(a)
+    w.place = Rect { left: x, top: y, right: x + width, bottom: y + height }
+    w.work = info.work
     w.target = target
     a.show(page)
     let _ = Win.set_window_pos(w.hwnd, -1, x, y, width, height, 0x0040)
@@ -162,7 +187,7 @@ priv fn Window.use_shortcut(w: Window, mut a: App, s: Shortcut) needs { Win, std
 }
 
 /// Carries out what the app asked for. Returns `true` when Clip50 should quit.
-priv fn Window.answer(w: Window, mut a: App, want: Want) -> bool needs { Win, std.sys.Fs, std.sys.Clock } {
+priv fn Window.answer(mut w: Window, mut a: App, want: Want) -> bool needs { Win, std.sys.Fs, std.sys.Clock } {
     match want {
         .Nothing => {}
         .Hide => w.hide(mut a)
@@ -172,6 +197,10 @@ priv fn Window.answer(w: Window, mut a: App, want: Want) -> bool needs { Win, st
             let done: bool = set_starts_with_windows(!a.starts)
             a.starts = starts_with_windows()
             a.say(if done { "" } else { "Windows did not accept the change" })
+        }
+        .Restyle => {
+            let target: u64 = w.target
+            w.open(mut a, .Settings, target)
         }
         .Quit => { return true }
     }
@@ -222,7 +251,7 @@ priv fn on_char(mut a: App, unit: u16) {
     }
 }
 
-priv fn Window.tray_menu(mut w: Window, mut a: App) -> bool needs { Win, std.sys.Clock } {
+priv fn Window.tray_menu(mut w: Window, mut a: App) -> bool needs { Win, std.sys.Fs, std.sys.Clock } {
     let menu: u64 = Win.popup_menu()
     let _ = Win.append_menu(menu, 0, 1, wide("Open Clip50"))
     let _ = Win.append_menu(menu, 0, 2, wide("Settings"))
@@ -241,11 +270,53 @@ priv fn Window.tray_menu(mut w: Window, mut a: App) -> bool needs { Win, std.sys
     choice == 4
 }
 
-priv fn Window.paint(w: Window, a: App) needs { Win, Pen } {
+/// Opens, moves or closes the preview so that it fits the row under the pointer.
+priv fn Window.show_peek(mut w: Window, a: App) needs { Win, Pen } {
+    let key: str = a.peek_key()
+    if key == w.peek_key { return }
+    w.peek_key = key.clone()
+    w.peeked = .None
+    if key.is_empty() {
+        let _ = Win.show_window(w.peek, 0)
+        return
+    }
+    let it: Item = a.peeked()
+    let picture: str = it.picture(a.dir)
+    let size: Point = Point { x: 0, y: 0 }
+    if !picture.is_empty() {
+        let image: u64 = load_picture(picture)
+        if image != 0 {
+            size = picture_size(image)
+            let _ = Win.gp_dispose(image)
+        }
+    }
+    let dc: u64 = Win.compatible_dc(0)
+    let old_font: u64 = Win.select(dc, w.fonts[1])
+    let p: Peek = a.make_peek(Canvas { main: dc, shapes: 0, dpi: a.dpi, fonts: w.fonts }, it, picture, size)
+    let _ = Win.select(dc, old_font)
+    let _ = Win.delete_dc(dc)
+    if a.peek_place(p, w.place, w.work) is .Some(at) {
+        let wide: i32 = p.w
+        let high: i32 = p.h
+        w.peeked = .Some(move p)
+        // Above other windows, without taking the keyboard from the list.
+        let _ = Win.set_window_pos(w.peek, -1, at.x, at.y, wide, high, 0x0050)
+        let _ = Win.invalidate(w.peek, 0, 0)
+    } else {
+        let _ = Win.show_window(w.peek, 0)
+    }
+}
+
+/// Draws the list, or the preview when `hwnd` is its window.
+priv fn Window.paint(w: Window, a: App, hwnd: u64) needs { Win, Pen } {
     let paint: Vec<u64> = Vec.filled(9, 0)
-    let screen: u64 = Win.begin_paint(w.hwnd, mut paint)
+    let screen: u64 = Win.begin_paint(hwnd, mut paint)
     let width: i32 = a.px(WIDTH)
     let height: i32 = a.px(HEIGHT)
+    if hwnd == w.peek && w.peeked is .Some(p) {
+        width = p.w
+        height = p.h
+    }
     let dc: u64 = Win.compatible_dc(screen)
     let bitmap: u64 = Win.compatible_bitmap(screen, width, height)
     let old_bitmap: u64 = Win.select(dc, bitmap)
@@ -258,7 +329,7 @@ priv fn Window.paint(w: Window, a: App) needs { Win, Pen } {
     let _ = Win.gp_quality(g, 7)
     let c: Canvas = Canvas { main: dc, shapes: g, dpi: a.dpi, fonts: w.fonts }
     Pen.fill(c, Rect { left: -20, top: -20, right: width + 20, bottom: height + 20 }, 0, a.theme.back)
-    a.paint(c)
+    if hwnd == w.hwnd { a.paint(c) } else if w.peeked is .Some(p) { a.paint_peek(c, p) }
     let _ = Win.gp_flush(g, 1)
     let _ = Win.gp_end_graphics(g)
     let _ = Win.blit(screen, 0, 0, width, height, dc, 0, 0, 0x00CC0020)
@@ -266,7 +337,7 @@ priv fn Window.paint(w: Window, a: App) needs { Win, Pen } {
     let _ = Win.select(dc, old_bitmap)
     let _ = Win.delete_object(bitmap)
     let _ = Win.delete_dc(dc)
-    let _ = Win.end_paint(w.hwnd, paint)
+    let _ = Win.end_paint(hwnd, paint)
 }
 
 // Messages
@@ -279,12 +350,12 @@ priv fn mouse_point(lparam: u64) -> Point {
 /// Handles one message. Returns `true` when Clip50 should quit.
 priv fn Window.handle(mut w: Window, mut a: App, m: Msg) -> bool needs { Win, Pen, std.sys.Fs, std.sys.Clock } {
     if m.hwnd != w.hwnd {
-        let _ = Win.dispatch(m)
+        if m.hwnd == w.peek && m.message == WM_PAINT { w.paint(a, w.peek) } else { let _ = Win.dispatch(m) }
         return false
     }
     match m.message {
         WM_CLOSE => { return true }
-        WM_PAINT => { w.paint(a) }
+        WM_PAINT => { w.paint(a, w.hwnd) }
         WM_CLIPBOARDUPDATE => { w.capture(mut a) }
         WM_HOTKEY => {
             if a.capturing {
@@ -309,6 +380,12 @@ priv fn Window.handle(mut w: Window, mut a: App, m: Msg) -> bool needs { Win, Pe
         }
         WM_TIMER => {
             if m.wparam == TIMER_FOCUS && a.visible && Win.foreground() != w.hwnd { w.hide(mut a) }
+            if m.wparam == TIMER_FOCUS && a.peek {
+                // Windows does not say when the pointer leaves.
+                let p: Point = Point { x: 0, y: 0 }
+                let _ = Win.cursor_pos(mut p)
+                if !w.place.holds(p) { a.hover(Point { x: -1, y: -1 }) }
+            }
             if m.wparam == TIMER_TRAY {
                 // Explorer forgets tray icons when it restarts.
                 let tip: str = "Clip50 - ${a.label}"
@@ -376,10 +453,19 @@ priv fn run(dir: str, quiet: bool) -> u8 needs { Win, Pen, std.sys.Fs, std.sys.C
     // A topmost popup without a taskbar button.
     let hwnd: u64 = Win.create_window(0x88, class, wide("Clip50"), 0x80000000, 0, 0, 100, 100, 0, 0, 0, 0)
     if hwnd == 0 { return 1 }
-    let words: Words = Words { startup: "Start with Windows", hint: "or click its icon near the clock", modifiers: "Add Ctrl, Alt or Win to that key", quit: false }
+    // The preview has a class of its own, so that a second start never takes it for the list.
+    let peek_class: Vec<u16> = wide("Clip50Preview")
+    let _ = Win.register_class(WndClass {
+        size: 80, style: 0x00020000, proc, cls_extra: 0, wnd_extra: 0, instance: 0, icon,
+        cursor: Win.load_cursor(0, 32512), background: 0, menu: 0, name: wide_forever("Clip50Preview"), icon_small: icon,
+    })
+    // As above, and a click on it does not take the keyboard from the list.
+    let peek: u64 = Win.create_window(0x0800_0088, peek_class, wide("Clip50 preview"), 0x80000000, 0, 0, 100, 100, 0, 0, 0, 0)
+    let words: Words = Words { startup: "Start with Windows", hint: "or click its icon near the clock", modifiers: "Add Ctrl, Alt or Win to that key", quit: false, sizes: true }
     let a: App = App.start(dir, words, windows_theme())
+    let nowhere: Rect = Rect { left: 0, top: 0, right: 0, bottom: 0 }
     let w: Window = Window {
-        hwnd, icon, target: 0, seen: Win.clipboard_sequence(), mouse: Point { x: 0, y: 0 }, fonts: make_fonts(96),
+        hwnd, peek, peeked: .None, peek_key: "", place: nowhere, work: nowhere, icon, target: 0, seen: Win.clipboard_sequence(), mouse: Point { x: 0, y: 0 }, fonts: make_fonts(96),
     }
     follow_moved_program()
     let s: Shortcut = a.settings.shortcut
@@ -402,6 +488,7 @@ priv fn run(dir: str, quiet: bool) -> u8 needs { Win, Pen, std.sys.Fs, std.sys.C
             a.stale = false
             let _ = Win.invalidate(hwnd, 0, 0)
         }
+        w.show_peek(a)
     }
     let _ = tray(hwnd, 2, icon, "")
     0

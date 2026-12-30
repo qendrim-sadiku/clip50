@@ -28,3 +28,9 @@ test "the start file quotes the program's path" {
     let text: str = startup_entry("/opt/my \"apps\"/100%/clip50")
     assert text.contains("\nExec=\"/opt/my \\\"apps\\\"/100%%/clip50\" --hidden\n")
 }
+
+test "reads GNOME's list of shortcuts" {
+    assert entries_of("@as []").len() == 0
+    assert entries_of("['/a/custom0/', '/a/clip50/']") == ["/a/custom0/", "/a/clip50/"]
+    assert gnome_binding(MOD_CTRL | MOD_WIN, "F9") == "<Control><Super>F9"
+}

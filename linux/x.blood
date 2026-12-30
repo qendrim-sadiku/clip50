@@ -44,11 +44,13 @@ pub extern service Xlib {
     fn fixes_events(d: u64, mut event_base: i32, mut error_base: i32) -> i32 = "XFixesQueryExtension"
 
     fn grab_keyboard(d: u64, w: u64, owner_events: i32, pointer: i32, keyboard: i32, time: u64) -> i32 = "XGrabKeyboard"
+    fn input_focus(d: u64, mut w: u64, mut revert: i32) -> i32 = "XGetInputFocus"
     fn ungrab_keyboard(d: u64, time: u64) -> i32 = "XUngrabKeyboard"
     fn grab_pointer(d: u64, w: u64, owner_events: i32, mask: u32, pointer: i32, keyboard: i32, confine: u64, cursor: u64, time: u64) -> i32 = "XGrabPointer"
     fn ungrab_pointer(d: u64, time: u64) -> i32 = "XUngrabPointer"
     fn ungrab_key(d: u64, key: i32, mods: u32, w: u64) -> i32 = "XUngrabKey"
     fn keycode(d: u64, sym: u64) -> u8 = "XKeysymToKeycode"
+    fn sym_name(sym: u64) -> u64 = "XKeysymToString"
     fn keysym(d: u64, code: u8, group: i32, level: i32) -> u64 = "XkbKeycodeToKeysym"
     fn plain_repeat(d: u64, on: i32, supported: u64) -> i32 = "XkbSetDetectableAutoRepeat"
     fn keys_down(d: u64, @ptr mut keys: [u8]) -> i32 = "XQueryKeymap"
@@ -134,8 +136,25 @@ pub extern service Gio {
     fn has_key(schema: u64, @ptr key: [u8]) -> i32 = "g_settings_schema_has_key"
     fn free_schema(schema: u64) = "g_settings_schema_unref"
     fn settings(@ptr id: [u8]) -> u64 = "g_settings_new"
+    fn settings_at(@ptr id: [u8], @ptr path: [u8]) -> u64 = "g_settings_new_with_path"
     fn string(settings: u64, @ptr key: [u8]) -> u64 = "g_settings_get_string"
+    fn set_string(settings: u64, @ptr key: [u8], @ptr text: [u8]) -> i32 = "g_settings_set_string"
+    fn value(settings: u64, @ptr key: [u8]) -> u64 = "g_settings_get_value"
+    fn set_value(settings: u64, @ptr key: [u8], value: u64) -> i32 = "g_settings_set_value"
+    fn sync() = "g_settings_sync"
+    fn parse(kind: u64, @ptr text: [u8], limit: u64, end: u64, error: u64) -> u64 = "g_variant_parse"
+    fn print(value: u64, typed: i32) -> u64 = "g_variant_print"
+    fn free_value(value: u64) = "g_variant_unref"
     fn free(p: u64) = "g_free"
+    fn unref(o: u64) = "g_object_unref"
+}
+
+/// Reads pictures of every kind the desktop knows. Paths are C strings.
+pub extern service Pixbuf {
+    fn info(@ptr path: [u8], mut w: i32, mut h: i32) -> u64 = "gdk_pixbuf_get_file_info"
+    fn load(@ptr path: [u8], w: i32, h: i32, keep_shape: i32, error: u64) -> u64 = "gdk_pixbuf_new_from_file_at_scale"
+    fn turn(p: u64) -> u64 = "gdk_pixbuf_apply_embedded_orientation"
+    fn save(p: u64, @ptr path: [u8], @ptr kind: [u8], names: u64, values: u64, error: u64) -> i32 = "gdk_pixbuf_savev"
     fn unref(o: u64) = "g_object_unref"
 }
 

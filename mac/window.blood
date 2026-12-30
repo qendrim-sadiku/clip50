@@ -94,13 +94,14 @@ priv fn Panel.open(mut k: Panel, mut a: App, page: Page) needs { Objc, Mac, Pen,
     let area: MacRect = Mac.display_bounds(screen)
     let w: f64 = WIDTH.to_f64()
     let h: f64 = HEIGHT.to_f64()
+    let at: MacPoint = if a.settings.middle { MacPoint { x: area.x + (area.w - w) / 2.0, y: area.y + (area.h - h) / 2.0 } } else { p }
     // The menu bar takes the top of the screen.
-    let x: f64 = std.num.max(area.x, std.num.min(p.x, area.x + area.w - w))
-    let y: f64 = std.num.max(area.y + 38.0, std.num.min(p.y, area.y + area.h - h))
+    let x: f64 = std.num.max(area.x, std.num.min(at.x, area.x + area.w - w))
+    let y: f64 = std.num.max(area.y + 38.0, std.num.min(at.y, area.y + area.h - h))
     // Windows are placed from the bottom of the main screen.
     let bottom: f64 = Mac.display_bounds(Mac.main_display()).h - y - h
     let _ = Objc.send_rect(k.panel, sel("setFrame:display:"), MacRect { x, y: bottom, w, h }, 0)
-    a.theme = mac_theme()
+    a.theme = a.look(mac_theme())
     a.starts = mac_starts()
     a.show(page)
     k.scale(mut a)
@@ -183,6 +184,7 @@ priv fn Panel.answer(mut k: Panel, mut a: App, want: Want) -> bool needs { Objc,
             a.starts = mac_starts()
             a.say(if done { "" } else { "Could not change this" })
         }
+        .Restyle => { a.theme = a.look(mac_theme()) }
         .Quit => { return true }
     }
     false
@@ -197,8 +199,8 @@ priv fn Panel.capture(mut k: Panel, mut a: App) needs { Objc, Mac, std.sys.Fs, s
     let item: Option<Item> = match move read_pasteboard() {
         .Nothing => .None,
         .Text(text) => .Some(Item.of_text(text)),
-        .Files(paths) => keep_files(dir, paths),
-        .Png(png) => keep_mac_image(dir, png),
+        .Files(paths) => if a.settings.files { keep_files(dir, paths) } else { .None },
+        .Png(png) => if a.settings.images { keep_mac_image(dir, png) } else { .None },
     }
     if item is .Some(found) { a.keep(found) }
 }
@@ -315,6 +317,7 @@ pub fn run_mac(dir: str, quiet: bool) -> u8 needs { Objc, Mac, Pen, std.sys.Env,
         hint: "or click its icon in the menu bar",
         modifiers: "Add Control, Option or Command to that key",
         quit: true,
+        sizes: false,
     }
     let a: App = App.start(dir, words, mac_theme())
     a.label = mac_shortcut_words(a.settings.shortcut)

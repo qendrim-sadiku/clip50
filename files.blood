@@ -39,7 +39,7 @@ pub fn load_history(dir: str) -> History needs { std.sys.Fs } {
     try {
         let text: str = std.sys.Fs.read_text(path)?
         let h: History = read_history(text)?
-        while h.items.len() > MAX_ITEMS { let _ = h.items.pop()? }
+        while h.items.len() > MOST_ITEMS { let _ = h.items.pop()? }
         h
     } catch { _ => {
         try { std.sys.Fs.rename(path, "${path}.bad")? } catch { _ => {} }
@@ -52,6 +52,6 @@ pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
     try {
         let text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.json"))?
         let s: Settings = std.json.decode<Settings>(text)?
-        if s.shortcut.is_usable() { s } else { standard }
+        if s.shortcut.is_usable() && can_keep(s.keep) && s.color <= 9 { s } else { standard }
     } catch { _ => standard }
 }

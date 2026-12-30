@@ -29,7 +29,19 @@ pub fn save_picture(image: u64, path: str) -> bool needs { Win } {
 pub fn load_picture(path: str) -> u64 needs { Win } {
     let image: u64 = 0
     if Win.gp_load(wide(path), mut image) != 0 { return 0 }
+    let turn: i32 = camera_turn(image)
+    if turn != 0 { let _ = Win.gp_turn(image, turn) }
     image
+}
+
+/// How to turn a photo so that it stands as the camera was held, in GDI+'s own numbers.
+priv fn camera_turn(image: u64) -> i32 needs { Win } {
+    let bytes: u32 = 0
+    if Win.gp_property_size(image, 0x0112, mut bytes) != 0 || bytes < 26 || bytes > 256 { return 0 }
+    // A PropertyItem takes 24 bytes; its value, a small number, comes right after it.
+    let data: Vec<u8> = Vec.filled(bytes.to_u64(), 0)
+    if Win.gp_property(image, 0x0112, bytes, mut data) != 0 { return 0 }
+    match data[24] { 2 => 4, 3 => 2, 4 => 6, 5 => 5, 6 => 1, 7 => 7, 8 => 3, _ => 0 }
 }
 
 pub fn picture_size(image: u64) -> Point needs { Win } {

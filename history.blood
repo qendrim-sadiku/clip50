@@ -1,7 +1,8 @@
-/// The clipboard history: newest first, no repeats, never more than `MAX_ITEMS`.
+/// The clipboard history: newest first, no repeats, and only as many as the user chose.
 namespace clip50
 
-pub const MAX_ITEMS: u64 = 50
+/// The biggest number that can be chosen.
+pub const MOST_ITEMS: u64 = 200
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Kind { Text, Image, Files }
@@ -79,13 +80,13 @@ pub struct History { pub items: Vec<Item> }
 pub fn History.empty() -> History { History { items: [] } }
 
 /// Puts `item` at the top. One that is already in the list moves up instead of repeating.
-/// Returns whether anything changed.
-pub fn History.add(mut h: History, item: Item) -> bool {
+/// Only the newest `most` stay. Returns whether anything changed.
+pub fn History.add(mut h: History, item: Item, most: u64) -> bool {
     if item.text.trim().is_empty() { return false }
     if h.items.len() > 0 && h.items[0].same(item) && h.items[0].at == item.at { return false }
     let next: Vec<Item> = [item.clone()]
     for old in h.items {
-        if next.len() >= MAX_ITEMS { break }
+        if next.len() >= most { break }
         if !old.same(item) { next.push(old.clone()) }
     }
     h.items = move next

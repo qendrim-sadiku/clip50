@@ -2,7 +2,7 @@
 namespace clip50.linux
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, clip50.Xlib, clip50.Libc, clip50.Cairo, clip50.Gio, clip50.Pen.Cairo } {
+    provide { std.sys.Host, clip50.Xlib, clip50.Libc, clip50.Cairo, clip50.Gio, clip50.Pixbuf, clip50.Pen.Cairo } {
         // What was copied can be private, so only this user may read the saved files.
         let _ = clip50.Libc.umask(0o077)
         let dir: str = clip50.data_folder()

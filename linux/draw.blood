@@ -82,10 +82,11 @@ pub layer Pen.Cairo: Pen needs { Cairo } {
 
     fn outline(c: Canvas, r: Rect, radius: i32, color: u32) -> () { cairo_outline(c, r, radius, color) }
 
-    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> () {
+    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> bool {
         let image: u64 = Cairo.load_png(cstr(path))
         let size: Point = Point { x: Cairo.image_width(image), y: Cairo.image_height(image) }
-        if Cairo.surface_status(image) == 0 && size.x > 0 && size.y > 0 {
+        let good: bool = Cairo.surface_status(image) == 0 && size.x > 0 && size.y > 0
+        if good {
             let big: Point = cover(size, r.right - r.left, r.bottom - r.top)
             Cairo.save(c.main)
             round_path(c.main, r, radius * c.dpi / 96, 0.0)
@@ -98,6 +99,7 @@ pub layer Pen.Cairo: Pen needs { Cairo } {
             cairo_outline(c, r, radius, line)
         }
         Cairo.free_surface(image)
+        good
     }
 
     fn text(c: Canvas, words: str, r: Rect, font: Font, color: u32, how: Align) -> () {
@@ -107,7 +109,7 @@ pub layer Pen.Cairo: Pen needs { Cairo } {
         let w: i32 = 0
         let h: i32 = 0
         Cairo.layout_size(l, mut w, mut h)
-        let x: i32 = if how == .Center { (r.left + r.right - w) / 2 } else { r.left }
+        let x: i32 = match how { .Left => r.left, .Center => (r.left + r.right - w) / 2, .Right => r.right - w }
         use_color(c.main, color)
         Cairo.move_to(c.main, x.to_f64(), ((r.top + r.bottom - h) / 2).to_f64())
         Cairo.show_layout(c.main, l)
@@ -137,6 +139,23 @@ pub layer Pen.Cairo: Pen needs { Cairo } {
         Cairo.unref(l)
         w
     }
+}
+
+/// Saves a picture file of any common kind as a PNG that fits a box, turned the way the camera
+/// was held. False when it is not a picture.
+pub fn shrink_picture(from: str, to: str, box_w: i32, box_h: i32) -> bool needs { Pixbuf } {
+    let size: Point = Point { x: 0, y: 0 }
+    let w: i32 = 0
+    let h: i32 = 0
+    if Pixbuf.info(cstr(from), mut w, mut h) == 0 || w <= 0 || h <= 0 { return false }
+    size = fit(Point { x: w, y: h }, box_w, box_h)
+    let raw: u64 = Pixbuf.load(cstr(from), size.x, size.y, 1, 0)
+    if raw == 0 { return false }
+    let turned: u64 = Pixbuf.turn(raw)
+    let done: bool = turned != 0 && Pixbuf.save(turned, cstr(to), cstr("png"), 0, 0, 0) != 0
+    if turned != 0 { Pixbuf.unref(turned) }
+    Pixbuf.unref(raw)
+    done
 }
 
 /// Saves a copied PNG with its small preview. Nothing is kept when it cannot be read.

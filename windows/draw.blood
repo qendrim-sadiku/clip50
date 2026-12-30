@@ -3,6 +3,7 @@ namespace clip50
 
 priv const TEXT_LEFT: u32 = 0x8824
 priv const TEXT_CENTER: u32 = 0x8825
+priv const TEXT_RIGHT: u32 = 0x8826
 
 priv fn font(px: i32, weight: i32, face: str) -> u64 needs { Win } {
     Win.create_font(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, wide(face))
@@ -40,6 +41,14 @@ priv fn glyph(s: Symbol) -> str {
         .Keyboard => "\u{E765}"
         .Power => "\u{E7E8}"
         .Clipboard => "\u{E77F}"
+        .Look => "\u{E793}"
+        .Color => "\u{E790}"
+        .Size => "\u{E8E9}"
+        .Rows => "\u{E8FD}"
+        .Preview => "\u{E890}"
+        .Place => "\u{E81D}"
+        .History => "\u{E81C}"
+        .Picture => "\u{E8B9}"
     }
 }
 
@@ -95,9 +104,9 @@ pub layer Pen.Gdi: Pen needs { Win } {
 
     fn outline(c: Canvas, r: Rect, radius: i32, color: u32) -> () { draw_outline(c, r, radius, color) }
 
-    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> () {
+    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> bool {
         let image: u64 = load_picture(path)
-        if image == 0 { return }
+        if image == 0 { return false }
         let size: Point = cover(picture_size(image), r.right - r.left, r.bottom - r.top)
         let shape: u64 = rounded(r, radius * c.dpi / 96, 0.0)
         let _ = Win.gp_clip(c.shapes, shape, 0)
@@ -106,10 +115,11 @@ pub layer Pen.Gdi: Pen needs { Win } {
         let _ = Win.gp_free_path(shape)
         let _ = Win.gp_dispose(image)
         draw_outline(c, r, radius, line)
+        true
     }
 
     fn text(c: Canvas, words: str, r: Rect, font: Font, color: u32, how: Align) -> () {
-        draw_words(c, words, r, c.fonts[font_index(font)], color, if how == .Left { TEXT_LEFT } else { TEXT_CENTER })
+        draw_words(c, words, r, c.fonts[font_index(font)], color, match how { .Left => TEXT_LEFT, .Center => TEXT_CENTER, .Right => TEXT_RIGHT })
     }
 
     fn icon(c: Canvas, symbol: Symbol, r: Rect, big: bool, color: u32) -> () {

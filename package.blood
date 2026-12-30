@@ -1,7 +1,7 @@
 /// Clip50: a small clipboard history for Windows, Linux and Mac that remembers the last 50 things you copied.
 Package {
     name: "clip50"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "clip50.main"
     windows: Windows { icon: "clip50.ico", product: "Clip50", description: "Clip50 clipboard history" }
     ffi: Ffi {
@@ -16,7 +16,8 @@ Package {
             "GdipCreatePen1", "GdipCreateSolidFill", "GdipDeleteBrush", "GdipDeleteGraphics",
             "GdipDeletePath", "GdipDeletePen", "GdipDisposeImage", "GdipDrawImageRectI", "GdipDrawPath",
             "GdipFillPath", "GdipFlush", "GdipGetImageGraphicsContext", "GdipGetImageHeight",
-            "GdipGetImageWidth", "GdipLoadImageFromFile", "GdipResetClip", "GdipSaveImageToFile",
+            "GdipGetImageWidth", "GdipGetPropertyItem", "GdipGetPropertyItemSize", "GdipImageRotateFlip",
+            "GdipLoadImageFromFile", "GdipResetClip", "GdipSaveImageToFile",
             "GdipSetClipPath", "GdipSetInterpolationMode", "GdipSetPixelOffsetMode", "GdipSetSmoothingMode",
             "GdiplusStartup", "GetAsyncKeyState", "GetClipboardData", "GetClipboardSequenceNumber",
             "GetCursorPos", "GetDpiForWindow", "GetForegroundWindow", "GetKeyNameTextW", "GetKeyState",
@@ -34,8 +35,8 @@ Package {
             "XCreateFontCursor", "XCreateIC", "XCreateWindow", "XDefaultDepth", "XDefaultRootWindow",
             "XDefaultScreen", "XDefaultVisual", "XDisplayHeight", "XDisplayWidth", "XFilterEvent",
             "XFixesQueryExtension", "XFixesSelectSelectionInput", "XFlush", "XFree", "XGetDefault",
-            "XGetSelectionOwner", "XGetWindowProperty", "XGetXCBConnection", "XGrabKeyboard", "XGrabPointer",
-            "XInternAtom", "XKeysymToKeycode", "XMapRaised", "XMatchVisualInfo", "XMoveResizeWindow",
+            "XGetInputFocus", "XGetSelectionOwner", "XGetWindowProperty", "XGetXCBConnection", "XGrabKeyboard", "XGrabPointer",
+            "XInternAtom", "XKeysymToKeycode", "XKeysymToString", "XMapRaised", "XMatchVisualInfo", "XMoveResizeWindow",
             "XNextEvent", "XOpenDisplay", "XOpenIM", "XQueryKeymap", "XQueryPointer", "XRRFreeMonitors",
             "XRRGetMonitors", "XRefreshKeyboardMapping", "XSelectInput", "XSendEvent", "XSetErrorHandler",
             "XSetICFocus", "XSetLocaleModifiers", "XSetSelectionOwner", "XStoreName", "XSync",
@@ -50,7 +51,10 @@ Package {
             "cairo_status", "cairo_stroke", "cairo_surface_destroy", "cairo_surface_status",
             "cairo_surface_write_to_png", "cairo_translate", "cairo_xlib_surface_create",
             "clip50_ignore_x_error", "free", "g_free", "g_object_unref", "g_settings_get_string",
-            "g_settings_new", "g_settings_schema_has_key", "g_settings_schema_source_get_default",
+            "g_settings_get_value", "g_settings_new", "g_settings_new_with_path", "g_settings_schema_has_key",
+            "g_settings_set_string", "g_settings_set_value", "g_settings_sync", "g_variant_parse", "g_variant_print",
+            "g_variant_unref", "gdk_pixbuf_apply_embedded_orientation", "gdk_pixbuf_get_file_info",
+            "gdk_pixbuf_new_from_file_at_scale", "gdk_pixbuf_savev", "g_settings_schema_source_get_default",
             "g_settings_schema_source_lookup", "g_settings_schema_unref", "memcpy", "pango_cairo_create_layout",
             "pango_cairo_show_layout", "pango_font_description_free", "pango_font_description_new",
             "pango_font_description_set_absolute_size", "pango_font_description_set_family",
@@ -83,7 +87,7 @@ Package {
             frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreGraphics", "CoreText", "ImageIO", "QuartzCore"]
         }
         linux: Link {
-            libs: ["X11", "X11-xcb", "xcb", "Xfixes", "Xtst", "Xrandr", "cairo", "pangocairo-1.0", "pango-1.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
+            libs: ["X11", "X11-xcb", "xcb", "Xfixes", "Xtst", "Xrandr", "cairo", "pangocairo-1.0", "pango-1.0", "gio-2.0", "gobject-2.0", "glib-2.0", "gdk_pixbuf-2.0"]
         }
         windows: Link {
             libs: ["user32", "gdi32", "shell32", "advapi32", "gdiplus", "dwmapi"]

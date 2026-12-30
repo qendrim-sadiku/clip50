@@ -85,9 +85,9 @@ pub layer Pen.Quartz: Pen needs { Objc, Mac } {
 
     fn outline(c: Canvas, r: Rect, radius: i32, color: u32) -> () { mac_outline(c, r, radius, color) }
 
-    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> () {
+    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> bool {
         let image: u64 = load_mac_image(path)
-        if image == 0 { return }
+        if image == 0 { return false }
         let big: Point = cover(mac_image_size(image), r.right - r.left, r.bottom - r.top)
         Mac.save(c.main)
         mac_round(c, r, radius, 0.0)
@@ -98,6 +98,7 @@ pub layer Pen.Quartz: Pen needs { Objc, Mac } {
         Mac.restore(c.main)
         Mac.release(image)
         mac_outline(c, r, radius, line)
+        true
     }
 
     fn text(c: Canvas, words: str, r: Rect, font: Font, color: u32, how: Align) -> () {
@@ -118,7 +119,7 @@ pub layer Pen.Quartz: Pen needs { Objc, Mac } {
                 w = Mac.line_size(line, mut up, mut down, mut gap)
             }
         }
-        let x: f64 = if how == .Center { (r.left + r.right).to_f64() / 2.0 - w / 2.0 } else { r.left.to_f64() }
+        let x: f64 = match how { .Left => r.left.to_f64(), .Center => (r.left + r.right).to_f64() / 2.0 - w / 2.0, .Right => r.right.to_f64() - w }
         mac_fill_color(c.main, color)
         // Letters are turned over again, because the canvas counts from the top.
         Mac.text_matrix(c.main, MacTransform { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: 0.0 })

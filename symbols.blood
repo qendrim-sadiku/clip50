@@ -68,5 +68,48 @@ pub fn strokes(s: Symbol) -> Vec<Stroke> {
             .Line { points: [7.5, 4.0, 4.5, 4.0, 4.5, 17.5, 15.5, 17.5, 15.5, 4.0, 12.5, 4.0], closed: false },
             .Line { points: [7.5, 2.5, 12.5, 2.5, 12.5, 5.5, 7.5, 5.5], closed: true },
         ]
+        .Look => [
+            .Arc { x: 10.0, y: 10.0, r: 7.0, from: 0.0, to: 2.0 },
+            .Line { points: [10.0, 3.0, 10.0, 17.0], closed: false },
+            .Line { points: [12.8, 5.0, 12.8, 15.0], closed: false },
+            .Line { points: [15.3, 7.0, 15.3, 13.0], closed: false },
+        ]
+        .Color => [
+            .Line { points: [5.6, 9.0, 10.0, 2.5, 14.4, 9.0], closed: false },
+            .Arc { x: 10.0, y: 12.0, r: 5.3, from: -0.2, to: 1.2 },
+        ]
+        .Size => [
+            .Line { points: [2.5, 16.0, 7.5, 4.0, 12.5, 16.0], closed: false },
+            .Line { points: [4.2, 12.0, 10.8, 12.0], closed: false },
+            .Line { points: [13.0, 16.0, 15.3, 10.0, 17.6, 16.0], closed: false },
+        ]
+        .Rows => [
+            .Line { points: [3.0, 5.0, 3.1, 5.0], closed: false },
+            .Line { points: [7.0, 5.0, 17.0, 5.0], closed: false },
+            .Line { points: [3.0, 10.0, 3.1, 10.0], closed: false },
+            .Line { points: [7.0, 10.0, 17.0, 10.0], closed: false },
+            .Line { points: [3.0, 15.0, 3.1, 15.0], closed: false },
+            .Line { points: [7.0, 15.0, 17.0, 15.0], closed: false },
+        ]
+        .Preview => [
+            .Line { points: [2.0, 10.0, 5.0, 6.5, 10.0, 4.8, 15.0, 6.5, 18.0, 10.0, 15.0, 13.5, 10.0, 15.2, 5.0, 13.5], closed: true },
+            .Arc { x: 10.0, y: 10.0, r: 2.6, from: 0.0, to: 2.0 },
+        ]
+        .Place => [
+            .Arc { x: 10.0, y: 10.0, r: 5.0, from: 0.0, to: 2.0 },
+            .Line { points: [10.0, 2.0, 10.0, 7.0], closed: false },
+            .Line { points: [10.0, 13.0, 10.0, 18.0], closed: false },
+            .Line { points: [2.0, 10.0, 7.0, 10.0], closed: false },
+            .Line { points: [13.0, 10.0, 18.0, 10.0], closed: false },
+        ]
+        .History => [
+            .Arc { x: 10.0, y: 10.0, r: 7.3, from: 0.0, to: 2.0 },
+            .Line { points: [10.0, 5.5, 10.0, 10.0, 13.2, 12.0], closed: false },
+        ]
+        .Picture => [
+            .Line { points: [2.5, 4.0, 17.5, 4.0, 17.5, 16.0, 2.5, 16.0], closed: true },
+            .Line { points: [2.5, 14.0, 7.5, 9.0, 11.0, 12.5, 13.5, 10.0, 17.5, 14.0], closed: false },
+            .Arc { x: 13.5, y: 7.2, r: 1.0, from: 0.0, to: 2.0 },
+        ]
     }
 }

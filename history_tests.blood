@@ -2,7 +2,7 @@ namespace clip50
 
 test "keeps only the 50 newest" {
     let h = History.empty()
-    for i in 0..60u64 { assert h.add(Item.of_text("item $i")) }
+    for i in 0..60u64 { assert h.add(Item.of_text("item $i"), 50) }
     assert h.items.len() == 50
     assert h.items[0].text == "item 59"
     assert h.items[49].text == "item 10"
@@ -10,18 +10,18 @@ test "keeps only the 50 newest" {
 
 test "copying an old text again moves it to the top" {
     let h = History.empty()
-    let _ = h.add(Item.of_text("a"))
-    let _ = h.add(Item.of_text("b"))
-    let _ = h.add(Item.of_text("a"))
+    let _ = h.add(Item.of_text("a"), 50)
+    let _ = h.add(Item.of_text("b"), 50)
+    let _ = h.add(Item.of_text("a"), 50)
     assert h.items.len() == 2
     assert h.items[0].text == "a"
-    assert !h.add(Item.of_text("a"))
-    assert !h.add(Item.of_text("  \n "))
+    assert !h.add(Item.of_text("a"), 50)
+    assert !h.add(Item.of_text("  \n "), 50)
 }
 
 test "removes one item" {
     let h = History.empty()
-    for t in ["a", "b", "c"] { let _ = h.add(Item.of_text(t)) }
+    for t in ["a", "b", "c"] { let _ = h.add(Item.of_text(t), 50) }
     h.remove(1)
     assert h.items.len() == 2
     assert h.items[0].text == "c" && h.items[1].text == "a"
@@ -29,7 +29,7 @@ test "removes one item" {
 
 test "search ignores case" {
     let h = History.empty()
-    for t in ["Përshëndetje", "ÇELËSI", "hello"] { let _ = h.add(Item.of_text(t)) }
+    for t in ["Përshëndetje", "ÇELËSI", "hello"] { let _ = h.add(Item.of_text(t), 50) }
     assert h.search("çelësi").len() == 1
     assert h.search("PËR").len() == 1
     assert h.search("").len() == 3
@@ -55,7 +55,7 @@ test "history and settings survive a restart" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("d")?
         let h = History.empty()
-        let _ = h.add(Item.of_text("line one\nline \"two\" ë 😀"))
+        let _ = h.add(Item.of_text("line one\nline \"two\" ë 😀"), 50)
         assert save_history("d", h)
         assert load_history("d").items[0].same(h.items[0])
         let s = Settings { shortcut: Shortcut { mods: MOD_WIN, key: 90 } }
@@ -114,7 +114,7 @@ test "contents are deleted with their item" {
         let h = History.empty()
         for path in ["a.txt", "b.txt"] {
             let .Some(item) = keep_files("d", [path.clone()]) else { assert false; return }
-            let _ = h.add(item)
+            let _ = h.add(item, 50)
         }
         let gone = h.items[0].folder.clone()
         let stays = h.items[1].folder.clone()
@@ -144,9 +144,39 @@ test "details say what and when" {
 
 test "copying again updates the time" {
     let h = History.empty()
-    let _ = h.add(Item { at: 1, ..Item.of_text("a") })
-    let _ = h.add(Item { at: 2, ..Item.of_text("b") })
-    let _ = h.add(Item { at: 3, ..Item.of_text("a") })
+    let _ = h.add(Item { at: 1, ..Item.of_text("a") }, 50)
+    let _ = h.add(Item { at: 2, ..Item.of_text("b") }, 50)
+    let _ = h.add(Item { at: 3, ..Item.of_text("a") }, 50)
     assert h.items.len() == 2
     assert h.items[0].at == 3
+}
+
+test "old settings keep their shortcut and get the new choices" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.write_text("d/settings.json", "{\"shortcut\":{\"mods\":6,\"key\":120}}")?
+        let s: Settings = load_settings("d")
+        assert s.shortcut.key == 120 && s.keep == 50 && s.preview && s.images && s.files
+        assert s.style == .Auto && s.size == .Normal && !s.compact
+        assert save_settings("d", Settings { style: .Midnight, keep: 200, color: 4, ..s })
+        let t: Settings = load_settings("d")
+        assert t.style == .Midnight && t.keep == 200 && t.color == 4 && t.shortcut.key == 120
+    }
+}
+
+test "remembers as many copies as chosen" {
+    let h = History.empty()
+    for i in 0..230u64 { let _ = h.add(Item.of_text("item $i"), 200) }
+    assert h.items.len() == 200
+    let _ = h.add(Item.of_text("one more"), 100)
+    assert h.items.len() == 100
+}
+
+test "knows which copied files are pictures" {
+    assert is_picture_name("Photo.JPG") && is_picture_name("a.b.png")
+    assert !is_picture_name("notes.docx") && !is_picture_name("png")
+    let files: Item = Item { kind: .Files, text: "a.jpeg\nb.txt", folder: "files-1" }
+    assert files.picture("d").ends_with("a.jpeg")
+    assert Item { text: "b.txt\na.jpeg", ..files.clone() }.picture("d").is_empty()
+    assert Item.of_text("a.jpeg").picture("d").is_empty()
 }
