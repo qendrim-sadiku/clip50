@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clip50</title>
+<meta name="viewport" content="width=device-width">
+<meta name="description" content="Clip50 is a free, open source clipboard history for Windows and Linux. It remembers the last 50 texts, images and small files you copied.">
+<meta property="og:title" content="Clip50">
+<meta property="og:description" content="Remembers the last 50 things you copied. Free and open source.">
+<meta property="og:image" content="https://qendrim-sadiku.github.io/clip50/clip50.png">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&family=Courier+Prime:wght@400;700&display=swap">
+<style>
+/* Carbon copy paper: blue carbon, and the white, yellow and pink sheets under it. */
+:root{color-scheme:light;--carbon:#2a37b0;--deep:#1b2478;--ink:#1c2360;--white:#fff;--canary:#ffe36e;--pink:#ffc2cf;--stamp:#cf2318;--typed:"Courier Prime",Courier,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--carbon);color:var(--ink);font:17px/1.5 Archivo,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2{font-weight:800;font-stretch:112%;line-height:1.04;letter-spacing:-.015em;margin:0;text-wrap:balance}
+h1{font-size:clamp(36px,5.4vw,66px)}
+h2{font-size:clamp(30px,4vw,50px)}
+h3{font-size:22px;font-stretch:108%;margin:0;line-height:1.2}
+p{margin:0;max-width:62ch}
+a{color:inherit;text-underline-offset:.18em}
+:focus-visible{outline:3px solid var(--stamp);outline-offset:3px}
+kbd{font:700 .92em var(--typed);background:var(--white);color:var(--ink);border:1px solid currentColor;border-bottom-width:3px;border-radius:5px;padding:.12em .45em .02em;white-space:nowrap}
+.band{padding:clamp(56px,8vw,112px) max(5vw,18px)}
+.in{max-width:1180px;margin:auto}
+
+/* Top */
+header{color:var(--white);position:relative;overflow:hidden;display:grid;grid-template-rows:auto auto 1fr;min-height:min(100svh,940px)}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px 26px;padding:18px max(5vw,18px)}
+nav a{padding:10px 0;text-decoration:none}
+nav a:hover{text-decoration:underline}
+nav .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;font-stretch:112%;margin-right:auto}
+nav img{width:32px;height:32px}
+.say{padding:clamp(20px,4vh,56px) max(5vw,18px) 0;display:grid;gap:20px;justify-items:center;text-align:center}
+.say h1{max-width:17ch}
+.say p{font-size:clamp(17px,1.6vw,20px);max-width:54ch}
+.say kbd{border-color:var(--ink)}
+.go{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;justify-content:center}
+.btn{display:inline-block;background:var(--canary);color:var(--ink);font:700 18px/1.2 Archivo,"Segoe UI",sans-serif;padding:15px 24px;border:0;border-radius:4px;text-decoration:none;cursor:pointer;box-shadow:0 5px 0 var(--deep)}
+.btn:hover{transform:translateY(2px);box-shadow:0 3px 0 var(--deep)}
+.fan{position:relative;height:clamp(320px,46vh,430px);margin-top:22px;touch-action:pan-y}
+.slip{position:absolute;left:50%;top:92px;width:176px;height:420px;margin-left:-88px;transform-origin:50% 1180px;transform:rotate(var(--a));border-radius:4px 4px 0 0;box-shadow:-3px 0 7px #0d124a40;color:var(--ink);transition:transform .18s}
+.slip:nth-child(3n+1){background:var(--white)}.slip:nth-child(3n+2){background:var(--canary)}.slip:nth-child(3n){background:var(--pink)}
+.slip b{position:absolute;left:9px;top:10px;font:700 17px/1 var(--typed);color:var(--stamp)}
+.slip span{position:absolute;left:9px;top:38px;height:300px;writing-mode:vertical-rl;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:15px/1.15 var(--typed)}
+.slip.up{transform:rotate(var(--a)) translateY(-40px)}
+#read{position:relative;z-index:3;justify-self:center;font:16px/1.4 var(--typed);min-height:1.4em;text-align:center;max-width:min(86vw,60ch);margin:auto}
+#read b{color:var(--canary)}
+
+/* Try it */
+#try{background:var(--pink)}
+.try{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:28px clamp(28px,6vw,90px);align-items:start}
+.lead{display:grid;gap:16px;align-content:start}
+.note{background:var(--white);padding:22px 24px 20px;box-shadow:7px 7px 0 var(--canary),7px 7px 0 1px #1c236022,14px 14px 0 var(--carbon);border-radius:3px;margin:8px 14px 18px 0}
+.note label{display:flex;justify-content:space-between;gap:12px;font-weight:700;border-bottom:1px solid #1c236055;padding-bottom:10px}
+.note label span{font:700 17px var(--typed);color:var(--stamp)}
+textarea{width:100%;height:196px;border:0;resize:vertical;font:16px/28px var(--typed);color:var(--ink);background:repeating-linear-gradient(transparent 0 27px,#1c236026 27px 28px) local;padding:0;display:block;outline-offset:8px}
+.pick{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:0;align-items:center}
+.pick legend{font-weight:700;padding:0 0 8px}
+.pick button{font:600 15px Archivo,"Segoe UI",sans-serif;min-height:44px;padding:0 14px;border:1.5px solid var(--ink);border-radius:4px;background:none;color:var(--ink);cursor:pointer}
+.pick button[aria-pressed=true]{background:var(--ink);color:var(--white)}
+.pick .dot{width:44px;padding:0;border-color:transparent;display:grid;place-items:center}
+.pick .dot i{width:30px;height:30px;border-radius:50%;background:var(--c)}
+.pick .dot[aria-pressed=true]{background:none;border-color:var(--ink);border-radius:50%}
+.stage{position:relative;height:532px;width:400px;max-width:100%}
+.win{position:absolute;inset:0;background:var(--back);color:var(--text);border-radius:9px;font:14px/1.35 "Segoe UI",Cantarell,Archivo,sans-serif;box-shadow:0 22px 50px #4c0f3a4d,0 0 0 1px #0002;display:flex;flex-direction:column;overflow:hidden}
+.win[hidden],.peek[hidden]{display:none}
+.find{display:flex;gap:10px;align-items:center;margin:12px;height:40px;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:0 12px;color:var(--dim);flex:none}
+.find input{flex:1;height:100%;border:0;background:none;color:var(--text);font:16px "Segoe UI",Cantarell,Archivo,sans-serif;outline:0;caret-color:var(--accent)}
+.find input::placeholder{color:var(--dim)}
+.find:focus-within{border-color:var(--accent)}
+.rows{flex:1;overflow-y:auto;padding:0 12px;margin:0;list-style:none;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.rows li{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;align-items:center;height:56px;margin-bottom:4px;padding:0 12px;border-radius:6px;cursor:pointer}
+.rows li[aria-selected=true]{background:var(--picked)}
+.rows li[aria-selected=true]::before{content:"";position:absolute;left:0;top:18px;width:3px;height:20px;border-radius:2px;background:var(--accent)}
+.rows svg,.rows .tile{width:40px;height:40px;border-radius:5px;background:var(--tile);display:grid;place-items:center;color:var(--dim)}
+.rows strong,.rows small{display:block;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rows small{color:var(--dim);font-size:12px}
+.foot{flex:none;height:46px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 24px;color:var(--dim);font-size:12px}
+.peek{position:absolute;right:calc(100% + 8px);width:300px;background:var(--back);color:var(--text);border-radius:8px;padding:14px;font:14px/20px "Segoe UI",Cantarell,Archivo,sans-serif;box-shadow:0 14px 34px #4c0f3a4d;overflow-wrap:anywhere;z-index:2;pointer-events:none}
+.peek svg{display:block;width:100%;height:auto;border-radius:4px}
+.shut{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center;border:2px dashed #1c236066;border-radius:9px;padding:24px}
+
+/* What it keeps */
+#keeps{background:var(--canary)}
+.form{border:2px solid var(--ink);margin-top:clamp(28px,4vw,52px)}
+.form>div{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);border-top:1px solid var(--ink)}
+.form>div:first-child{border-top:0}
+.form>div>*{padding:20px 24px;max-width:none}
+.form>div>*+*{border-left:1px solid var(--ink)}
+.form h3{font-size:clamp(22px,2.6vw,32px);font-stretch:110%;font-weight:800}
+.form .no{background:var(--ink);color:var(--white);border-color:#ffffff66}.form .no>*+*{border-color:#ffffff66}
+
+/* Your way */
+#yours{background:var(--white)}
+.ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:38px 44px;margin-top:clamp(28px,4vw,52px)}
+.ways div{border-top:3px solid var(--carbon);padding-top:16px;display:grid;gap:8px;align-content:start}
+
+/* Download */
+#download{color:var(--white)}
+.sheets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:clamp(28px,4vw,52px)}
+.sheet{color:var(--ink);padding:26px 26px 30px;border-radius:3px;display:flex;flex-direction:column;gap:14px;box-shadow:0 12px 0 -4px var(--deep)}
+.sheet h3{font-size:34px;font-weight:800;font-stretch:112%}
+.sheet p{font-size:16px}
+.sheet .btn{background:var(--carbon);color:var(--white);text-align:center;box-shadow:none}
+.sheet .btn:hover{background:var(--deep);transform:none}
+.sheet .get{margin-top:auto;display:grid;gap:10px}
+.sheet small{font-size:14px}
+
+/* Open source */
+#source{background:var(--pink)}
+.open{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:30px clamp(28px,6vw,90px);align-items:center}
+.open div{display:grid;gap:18px;justify-items:start}
+pre{margin:0;background:var(--ink);color:var(--white);font:15px/1.65 var(--typed);padding:24px;border-radius:3px;overflow-x:auto}
+pre i{color:var(--canary);font-style:normal}
+footer{color:var(--white);padding:26px max(5vw,18px);display:flex;flex-wrap:wrap;gap:6px 26px;font-size:15px}
+footer span{margin-right:auto}
+
+@media(max-width:1180px){.peek{display:none}}
+@media(max-width:900px){.try{grid-template-columns:minmax(0,1fr)}.stage{margin:auto}.ways,.sheets,.open{grid-template-columns:minmax(0,1fr)}.sheets{max-width:520px}}
+@media(max-width:560px){nav a:not(.logo):not(.keep){display:none}.form>div{grid-template-columns:minmax(0,1fr)}.form>div>*{padding:14px 18px}.form>div>*+*{border-left:0;padding-top:0}.slip{top:108px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header>
+  <nav>
+    <a class="logo" href="#top"><img src="icon.png" alt="">Clip50</a>
+    <a href="#try">Try it</a><a href="#keeps">What it keeps</a><a class="keep" href="#download">Download</a><a class="keep" href="https://github.com/qendrim-sadiku/clip50">Source code</a>
+  </nav>
+  <div class="say" id="top">
+    <h1>Clip50 remembers the last 50 things you copied</h1>
+    <p>Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>V</kbd> and they are all there: texts, pictures and small files. Pick one, and it is pasted where you were typing.</p>
+    <div class="go"><a class="btn" id="main" href="#download">Download Clip50</a><span>Free and open source, for Windows and Linux</span></div>
+  </div>
+  <div class="fan" id="fan" aria-hidden="true"></div>
+</header>
+
+<main>
+<section class="band" id="try"><div class="in try">
+  <div class="lead">
+    <h2>Try it on this page</h2>
+    <p>This is Clip50 with fifty made-up copies in it. Click a row, or type to search and press Enter.</p>
+    <div class="note">
+      <label for="note">Your note <span id="num">No. 50</span></label>
+      <textarea id="note" spellcheck="false">Hi! Here is what you asked for:
+</textarea>
+    </div>
+    <fieldset class="pick" id="themes"><legend>Give it your look</legend></fieldset>
+    <fieldset class="pick" id="colors" aria-label="Accent color"></fieldset>
+  </div>
+  <div class="stage">
+    <div class="shut" id="shut"><p>Clip50 is out of the way until you need it. Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>V</kbd></p><button class="btn" id="again" type="button">Open it again</button></div>
+    <div class="win" id="win">
+      <div class="find"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.6 12.6 4.4 4.4"/></svg><input id="q" type="search" placeholder="Search" aria-label="Search the copies" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="rows"></div>
+      <ul class="rows" id="rows" role="listbox" aria-label="Copies"></ul>
+      <div class="foot"><span id="count"></span><span>Arrows, Enter, Esc</span></div>
+    </div>
+    <div class="peek" id="peek" hidden></div>
+  </div>
+</div></section>
+
+<section class="band" id="keeps"><div class="in">
+  <h2>What it keeps, and what it never does</h2>
+  <div class="form">
+    <div><h3>Texts</h3><p>Anything you copy as text: links, code, addresses, whole paragraphs. Copying the same text again moves it to the top.</p></div>
+    <div><h3>Images</h3><p>Screenshots and pictures up to 20 MB each. Point at a row to see the picture large.</p></div>
+    <div><h3>Small files</h3><p>Documents and other files, up to 10 MB per copy. They still paste after you deleted the original.</p></div>
+    <div class="no"><h3>Not your passwords</h3><p>Password managers can mark a copy as private. Clip50 skips every copy that is marked.</p></div>
+    <div class="no"><h3>Not on the internet</h3><p>Your copies stay in a folder on your computer. There is no account, and the program has no code that goes online.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="yours"><div class="in">
+  <h2>Set it up once, your way</h2>
+  <div class="ways">
+    <div><h3>Your shortcut</h3><p>Not a fan of Ctrl + Alt + V? Press the keys you prefer, and Clip50 opens with those.</p></div>
+    <div><h3>Your look</h3><p>Five themes, nine accent colors, three sizes, and roomy or compact rows. Or let it follow your desktop.</p></div>
+    <div><h3>Your memory</h3><p>50 is the start. It can remember 100 or 200, and you can turn images or files off.</p></div>
+    <div><h3>Where you want it</h3><p>It opens beside the pointer or in the middle of the screen, on the monitor you are using.</p></div>
+    <div><h3>Always ready</h3><p>Turn on one switch, and it starts quietly together with your computer.</p></div>
+    <div><h3>Easy to empty</h3><p>Remove a single row with its trash button, or clear the whole history in the settings.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="download"><div class="in">
+  <h2>Download version 0.5.0</h2>
+  <div class="sheets">
+    <div class="sheet" style="background:var(--white)"><h3>Windows</h3>
+      <p>One small program for Windows 11, nothing to install. Save it where you like and open it.</p>
+      <p><small>Windows may say that it doesn’t know this program, because it isn’t signed yet. Choose <b>More info</b>, then <b>Run anyway</b>.</small></p>
+      <div class="get"><a class="btn" href="https://github.com/qendrim-sadiku/clip50/raw/main/clip50.exe">clip50.exe</a><small>0.7 MB, 64-bit</small></div></div>
+    <div class="sheet" style="background:var(--canary)"><h3>Linux</h3>
+      <p>For Ubuntu 24.04 and systems like it. Open the .deb file to install it, then start Clip50 from your apps.</p>
+      <p><small>On Wayland, the shortcut works with GNOME, and some apps need Ctrl + V after you pick.</small></p>
+      <div class="get"><a class="btn" href="https://github.com/qendrim-sadiku/clip50/raw/main/dist/clip50_0.5.0_amd64.deb">clip50_0.5.0_amd64.deb</a><small>0.3 MB, 64-bit, or as a <a href="https://github.com/qendrim-sadiku/clip50/raw/main/dist/clip50-0.5.0-linux-amd64.tar.gz">.tar.gz archive</a></small></div></div>
+    <div class="sheet" style="background:var(--pink)"><h3>Mac</h3>
+      <p>Not ready yet. The code for Apple silicon and Intel Macs is written, but it still has to be tried on a real Mac.</p>
+      <div class="get"><small>The <a href="https://github.com/qendrim-sadiku/clip50/tree/main/mac">Mac code</a> is in the project if you want to help.</small></div></div>
+  </div>
+</div></section>
+
+<section class="band" id="source"><div class="in open">
+  <div>
+    <h2>Copying is allowed</h2>
+    <p>Clip50 is open source under the MIT license. Read it, change it, share it, or use parts of it in your own work.</p>
+    <p>It is written in <a href="https://github.com/anomalyco/blood">Blood</a>, a very young programming language. One shared core draws the list, and each system adds its own thin layer.</p>
+    <a class="btn" href="https://github.com/qendrim-sadiku/clip50">See the code on GitHub</a>
+  </div>
+<pre><i># get it</i>
+git clone https://github.com/qendrim-sadiku/clip50
+cd clip50
+
+<i># check that everything works</i>
+blood test
+
+<i># build it on Linux</i>
+blood build clip50.linux.main -o clip50</pre>
+</div></section>
+</main>
+<footer><span>Clip50, MIT license</span><a href="https://github.com/qendrim-sadiku/clip50/issues">Report a problem</a><a href="#top">Back to the top</a></footer>
+
+<script>{
+const $=i=>document.getElementById(i),esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const PHOTO='<svg viewBox="0 0 300 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="#ffb68a" d="M0 0h300v200H0z"/><path fill="#ffd9a8" d="M0 70h300v60H0z"/><circle cx="212" cy="84" r="24" fill="#fff4d6"/><path fill="#b0718f" d="m0 122 52-40 40 30 46-52 60 62 40-26 62 42v62H0z"/><path fill="#6d4a80" d="m0 148 70-30 62 28 72-36 96 44v46H0z"/><path fill="#33305c" d="M0 172c60-22 120 6 170-6s90-10 130 0v34H0z"/></svg>';
+const LINES='<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M11 14h18M11 20h18M11 26h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const FILE='<svg viewBox="0 0 40 40" fill="none" stroke="var(--accent)" stroke-width="1.6" aria-hidden="true"><path d="M14 11h8l5 5v13H14zM22 11v5h5"/></svg>';
+const T=['Meet at the north entrance at 18:30. Bring the blue folder and the spare key.','img:Image|1600 × 1067','2 cups flour, 1 tsp salt, 300 ml warm water','file:invoice-march.pdf|84 KB','https://en.wikipedia.org/wiki/Carbon_paper','#ff6b4a','SELECT name FROM birds WHERE seen > 3;','Happy birthday, Ana! See you on Sunday.','Flight at 07:45, gate opens at 07:05','file:shopping list.docx|19 KB','Thank you for the quick reply.','¯\\_(ツ)_/¯','git commit --amend --no-edit','Rruga e Dëshmorëve 12, second floor','img:Image|800 × 600','The meeting moved to Thursday.','x = (-b ± √(b² − 4ac)) / 2a','milk, eggs, tomatoes, that good bread','font-variant-numeric: tabular-nums','Kind regards,','Table for four, by the window please','https://www.openstreetmap.org','file:slides-final-2.pptx|3.1 MB','Room 204, ask for the projector','margin-inline: auto;','a very long tracking number: 00340434161094021501','Can you read this before lunch?','→','The cat has already been fed. Do not believe her.','ISBN 978-0-14-044913-6','file:guitar-idea.mp3|4.6 MB','12.50 + 7.90 + 3.20','Sorry, I am running ten minutes late!','img:Image|1200 × 800','ssh garden@192.168.1.20','“Measure twice, cut once.”','chmod +x water-plants.sh','Bus 21, get off at the library','å ä ö ë ç ß ñ','Part number BR-2207, two pieces','See attached.','Lorem ipsum dolor sit amet','rgba(0, 0, 0, 0.4)','Let us try the smaller one first.','file:map-of-the-cave.png|640 KB','Monday 9:00, dentist','fn main() -> u8 { 0 }','Please water the fern','Chapter 3, page 118','The very first thing you copied'].map((s,i)=>{
+ const m=s.match(/^(img|file):(.*)\|(.*)$/),t=i<1?'Just now':i<9?i*3+' min ago':i<40?Math.ceil(i/8)+' h ago':'Yesterday';
+ return m?{k:m[1],t:m[2],d:(m[1]=='img'?m[3]:'File · '+m[3])+' · '+t}:{k:'text',t:s,d:'Text · '+t}});
+
+// The fan: one slip for each copy, the newest in the middle on top
+const fan=$('fan'),N=T.length;
+fan.innerHTML=T.map((x,i)=>`<div class="slip" style="--a:${((i-24.5)*1.72).toFixed(2)}deg"><b>${i+1}</b><span>${esc(x.t)}</span></div>`).join('')+'<div id="read"></div>';
+const slips=[...fan.querySelectorAll('.slip')];let up=null;
+const lift=s=>{if(s===up)return;up?.classList.remove('up');up=s;s?.classList.add('up');const i=slips.indexOf(s);$('read').innerHTML=s?`<b>No. ${i+1}</b> ${esc(T[i].t)}`:''};
+fan.addEventListener('pointermove',e=>{const s=e.target.closest('.slip');if(s)lift(s)});
+fan.addEventListener('pointerdown',e=>{const s=e.target.closest('.slip');if(s)lift(s)});
+lift(slips[25]);
+
+// The looks, with the same colours as the app
+const THEMES={Light:[0,'#f3f3f3','#fff','#fff','#e5e5e5','#ddd','#1b1b1b','#5f5f5f'],Dark:[1,'#202020','#2b2b2b','#323232','#3a3a3a','#404040','#fff','#a8a8a8'],Black:[1,'#000','#161616','#202020','#2a2a2a','#363636','#fff','#a8a8a8'],Paper:[0,'#f5eedf','#fffbf2','#fffbf2','#e9dfca','#dccfb5','#2e2618','#6b5f49'],Midnight:[1,'#0f1729','#18223a','#1f2b49','#2a3859','#2e3d61','#f1f5ff','#9fb0d0']};
+const ACCENTS={Blue:['#0461be','#7cb8ff'],Teal:['#007184','#5bc8d0'],Green:['#15772e','#78d08a'],Yellow:['#905300','#f5c211'],Orange:['#b62200','#ff9c5b'],Red:['#c00023','#ff8888'],Pink:['#a2326c','#f29bc2'],Purple:['#8939a4','#d49be8'],Slate:['#526678','#a9bacb']};
+let theme='Midnight',color='Orange';
+try{const s=JSON.parse(localStorage.clip50||'{}');if(THEMES[s.theme])theme=s.theme;if(ACCENTS[s.color])color=s.color}catch{}
+const stage=document.querySelector('.stage');
+const look=()=>{
+ const t=THEMES[theme];['back','field','picked','tile','line','text','dim'].forEach((n,i)=>stage.style.setProperty('--'+n,t[i+1]));
+ stage.style.setProperty('--accent',ACCENTS[color][t[0]]);
+ for(const b of $('themes').querySelectorAll('button'))b.setAttribute('aria-pressed',b.value==theme);
+ for(const b of $('colors').querySelectorAll('button')){b.setAttribute('aria-pressed',b.value==color);b.style.setProperty('--c',ACCENTS[b.value][0])}
+ try{localStorage.clip50=JSON.stringify({theme,color})}catch{}
+};
+$('themes').insertAdjacentHTML('beforeend',Object.keys(THEMES).map(n=>`<button type="button" value="${n}">${n}</button>`).join(''));
+$('colors').innerHTML=Object.keys(ACCENTS).map(n=>`<button type="button" class="dot" value="${n}" aria-label="${n}" title="${n}"><i></i></button>`).join('');
+$('themes').onclick=e=>{const b=e.target.closest('button');if(b){theme=b.value;look()}};
+$('colors').onclick=e=>{const b=e.target.closest('button');if(b){color=b.value;look()}};
+look();
+
+// The working list
+const win=$('win'),q=$('q'),rows=$('rows'),note=$('note'),peek=$('peek');let hits=[],at=0,mouse=false;
+const mark=scroll=>{[...rows.children].forEach((li,i)=>li.setAttribute('aria-selected',i==at));const li=rows.children[at];q.setAttribute('aria-activedescendant',li?li.id:'');
+ if(li&&scroll){const a=li.offsetTop-rows.offsetTop;if(a<rows.scrollTop)rows.scrollTop=a;else if(a+60>rows.scrollTop+rows.clientHeight)rows.scrollTop=a+60-rows.clientHeight}};
+const list=()=>{const w=q.value.trim().toLowerCase();hits=T.filter(x=>x.t.toLowerCase().includes(w));at=0;peek.hidden=true;
+ rows.innerHTML=hits.map((x,i)=>`<li role="option" id="r${i}">${x.k=='img'?PHOTO:x.k=='file'?FILE:LINES}<div><strong>${esc(x.t)}</strong><small>${esc(x.d)}</small></div></li>`).join('')||'<p style="text-align:center;color:var(--dim);padding:40px 0">Nothing found</p>';
+ rows.scrollTop=0;$('count').textContent=w?hits.length+' found':N+' of 50';mark()};
+const show=focus=>{win.hidden=false;q.value='';list();if(focus)q.focus({preventScroll:true})};
+const hide=()=>{win.hidden=true;peek.hidden=true};
+const paste=x=>{if(!x)return;hide();const s=x.k=='text'?x.t:x.k=='img'?'[picture, '+x.d.split(' · ')[0]+']':'['+x.t+']';
+ const p=note.selectionStart===0&&document.activeElement!==note&&!note.dataset.used?note.value.length:note.selectionStart;note.dataset.used=1;
+ note.setRangeText(s+'\n',p,note.selectionEnd<p?p:note.selectionEnd,'end');note.focus({preventScroll:true});note.scrollTop=note.scrollHeight;
+ $('num').textContent='No. '+(T.indexOf(x)+1);T.splice(T.indexOf(x),1);T.unshift(x);x.d=x.d.replace(/[^·]*$/,' Just now')};
+q.oninput=list;
+q.onkeydown=e=>{const n=hits.length;
+ if(e.key=='ArrowDown'||e.key=='ArrowUp'){e.preventDefault();if(n)at=(at+(e.key=='ArrowDown'?1:n-1))%n;peek.hidden=true;mark(true)}
+ else if(e.key=='Enter'){e.preventDefault();paste(hits[at])}
+ else if(e.key=='Escape'){e.preventDefault();if(q.value){q.value='';list()}else{hide();$('again').focus({preventScroll:true})}}};
+rows.onclick=e=>{const li=e.target.closest('li');if(li)paste(hits[[...rows.children].indexOf(li)])};
+rows.onpointermove=e=>{const li=e.target.closest('li');if(!li||e.pointerType=='touch')return;const i=[...rows.children].indexOf(li);if(i==at&&!peek.hidden)return;at=i;mark();
+ const x=hits[i];peek.innerHTML=x.k=='img'?PHOTO:'';if(x.k!='img')peek.textContent=x.t;peek.hidden=false;
+ peek.style.top=Math.max(0,Math.min(li.offsetTop-rows.scrollTop,532-peek.offsetHeight))+'px'};
+rows.onpointerleave=()=>peek.hidden=true;rows.onscroll=()=>peek.hidden=true;
+$('again').onclick=()=>show(true);
+addEventListener('keydown',e=>{if(e.ctrlKey&&e.altKey&&(e.code=='KeyV'||e.key=='v')){e.preventDefault();if(win.hidden){show(true);stage.scrollIntoView({block:'nearest'})}else if(document.activeElement===q)hide();else{q.focus();stage.scrollIntoView({block:'nearest'})}}});
+list();
+
+// The big button names the visitor's system
+const p=navigator.userAgent;
+if(/Windows/.test(p)){$('main').textContent='Download for Windows';$('main').href='https://github.com/qendrim-sadiku/clip50/raw/main/clip50.exe'}
+else if(/Linux/.test(p)&&!/Android/.test(p)){$('main').textContent='Download for Linux';$('main').href='https://github.com/qendrim-sadiku/clip50/raw/main/dist/clip50_0.5.0_amd64.deb'}
+}</script>
+</body>
+</html>
