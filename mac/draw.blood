@@ -1,0 +1,197 @@
+/// Draws with Core Graphics and Core Text into a bitmap whose origin is at the top left.
+/// `Canvas.main` is the bitmap context; `Canvas.fonts` holds title, body and small fonts.
+namespace clip50
+
+/// The Mac's own interface font: 3 is the bold one, 2 the normal one.
+pub fn make_mac_fonts(dpi: i32) -> [u64; 5] needs { Mac } {
+    let size: f64 = dpi.to_f64() / 96.0
+    [Mac.system_font(3, 20.0 * size, 0), Mac.system_font(2, 14.0 * size, 0), Mac.system_font(2, 12.0 * size, 0), 0, 0]
+}
+
+pub fn free_mac_fonts(fonts: [u64; 5]) needs { Mac } {
+    for f in fonts { if f != 0 { Mac.release(f) } }
+}
+
+priv fn mac_part(color: u32, shift: u32) -> f64 { ((color >> shift) & 255).to_f64() / 255.0 }
+
+priv fn mac_fill_color(c: u64, color: u32) needs { Mac } {
+    Mac.fill_color(c, mac_part(color, 16), mac_part(color, 8), mac_part(color, 0), 1.0)
+}
+
+priv fn mac_line_color(c: u64, color: u32) needs { Mac } {
+    Mac.line_color(c, mac_part(color, 16), mac_part(color, 8), mac_part(color, 0), 1.0)
+}
+
+/// Adds a rounded rectangle to the path. `inset` puts a thin line on whole pixels.
+priv fn mac_round(c: Canvas, r: Rect, radius: i32, inset: f64) needs { Mac } {
+    let w: f64 = std.num.max((r.right - r.left).to_f64() - inset * 2.0, 0.0)
+    let h: f64 = std.num.max((r.bottom - r.top).to_f64() - inset * 2.0, 0.0)
+    // A radius over half the side ends the program.
+    let q: f64 = std.num.min((radius * c.dpi / 96).to_f64(), std.num.min(w, h) / 2.0)
+    let path: u64 = Mac.round_rect(MacRect { x: r.left.to_f64() + inset, y: r.top.to_f64() + inset, w, h }, q, q, 0)
+    Mac.begin_path(c.main)
+    Mac.add_path(c.main, path)
+    Mac.free_path(path)
+}
+
+priv fn mac_outline(c: Canvas, r: Rect, radius: i32, color: u32) needs { Mac } {
+    mac_round(c, r, radius, 0.5)
+    mac_line_color(c.main, color)
+    Mac.line_width(c.main, 1.0)
+    Mac.stroke(c.main)
+}
+
+/// Draws an image upright although the canvas counts from the top.
+priv fn mac_image(c: u64, image: u64, r: MacRect) needs { Mac } {
+    Mac.save(c)
+    Mac.quality(c, 3)
+    Mac.translate(c, r.x, r.y + r.h)
+    Mac.scale(c, 1.0, -1.0)
+    Mac.draw_image(c, MacRect { x: 0.0, y: 0.0, w: r.w, h: r.h }, image)
+    Mac.restore(c)
+}
+
+/// An image file, or 0. Free it with `Mac.release`.
+priv fn load_mac_image(path: str) -> u64 needs { Objc, Mac } {
+    let source: u64 = Mac.image_source(file_url(path), 0)
+    if source == 0 { return 0 }
+    let image: u64 = Mac.image_at(source, 0, 0)
+    Mac.release(source)
+    image
+}
+
+priv fn mac_image_size(image: u64) -> Point needs { Mac } {
+    Point { x: Mac.image_width(image).to_i32(), y: Mac.image_height(image).to_i32() }
+}
+
+/// A line of text. It takes its colour from the canvas. Free it with `Mac.release`.
+priv fn mac_line(c: Canvas, words: str, font: Font) -> u64 needs { Objc, Mac } {
+    let index: u64 = match font { .Title => 0, .Body => 1, .Small => 2 }
+    let look: u64 = ask(class("NSMutableDictionary"), "dictionary")
+    let _ = ask2(look, "setObject:forKey:", c.fonts[index], ns("NSFont"))
+    let _ = ask2(look, "setObject:forKey:", yes_number(), ns("CTForegroundColorFromContext"))
+    let text: u64 = ask2(ask(class("NSAttributedString"), "alloc"), "initWithString:attributes:", ns(words), look)
+    let line: u64 = Mac.text_line(text)
+    Mac.release(text)
+    line
+}
+
+pub layer Pen.Quartz: Pen needs { Objc, Mac } {
+    fn fill(c: Canvas, r: Rect, radius: i32, color: u32) -> () {
+        mac_round(c, r, radius, 0.0)
+        mac_fill_color(c.main, color)
+        Mac.fill(c.main)
+    }
+
+    fn outline(c: Canvas, r: Rect, radius: i32, color: u32) -> () { mac_outline(c, r, radius, color) }
+
+    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> () {
+        let image: u64 = load_mac_image(path)
+        if image == 0 { return }
+        let big: Point = cover(mac_image_size(image), r.right - r.left, r.bottom - r.top)
+        Mac.save(c.main)
+        mac_round(c, r, radius, 0.0)
+        Mac.clip(c.main)
+        let x: i32 = (r.left + r.right - big.x) / 2
+        let y: i32 = (r.top + r.bottom - big.y) / 2
+        mac_image(c.main, image, MacRect { x: x.to_f64(), y: y.to_f64(), w: big.x.to_f64(), h: big.y.to_f64() })
+        Mac.restore(c.main)
+        Mac.release(image)
+        mac_outline(c, r, radius, line)
+    }
+
+    fn text(c: Canvas, words: str, r: Rect, font: Font, color: u32, how: Align) -> () {
+        let whole: u64 = mac_line(c, words, font)
+        let room: f64 = (r.right - r.left).to_f64()
+        let up: f64 = 0.0
+        let down: f64 = 0.0
+        let gap: f64 = 0.0
+        let line: u64 = whole
+        let w: f64 = Mac.line_size(whole, mut up, mut down, mut gap)
+        if w > room {
+            let dots: u64 = mac_line(c, "\u{2026}", font)
+            let cut: u64 = Mac.cut_line(whole, room, 1, dots)
+            Mac.release(dots)
+            if cut != 0 {
+                Mac.release(whole)
+                line = cut
+                w = Mac.line_size(line, mut up, mut down, mut gap)
+            }
+        }
+        let x: f64 = if how == .Center { (r.left + r.right).to_f64() / 2.0 - w / 2.0 } else { r.left.to_f64() }
+        mac_fill_color(c.main, color)
+        // Letters are turned over again, because the canvas counts from the top.
+        Mac.text_matrix(c.main, MacTransform { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: 0.0 })
+        Mac.text_position(c.main, x, (r.top + r.bottom).to_f64() / 2.0 + (up - down) / 2.0)
+        Mac.draw_line(line, c.main)
+        Mac.release(line)
+    }
+
+    fn icon(c: Canvas, symbol: Symbol, r: Rect, big: bool, color: u32) -> () {
+        let size: f64 = ((if big { 18i32 } else { 15 }) * c.dpi).to_f64() / 96.0
+        Mac.save(c.main)
+        Mac.translate(c.main, ((r.left + r.right).to_f64() - size) / 2.0, ((r.top + r.bottom).to_f64() - size) / 2.0)
+        Mac.scale(c.main, size / 20.0, size / 20.0)
+        mac_line_color(c.main, color)
+        Mac.line_width(c.main, 1.4)
+        Mac.line_cap(c.main, 1)
+        Mac.line_join(c.main, 1)
+        for stroke in strokes(symbol) {
+            Mac.begin_path(c.main)
+            match stroke {
+                .Line { points, closed } => {
+                    Mac.move_to(c.main, points[0], points[1])
+                    for i in 1..points.len() / 2 { Mac.line_to(c.main, points[i * 2], points[i * 2 + 1]) }
+                    if closed { Mac.close(c.main) }
+                }
+                .Arc { x, y, r, from, to } => Mac.arc(c.main, x, y, r, from * HALF_TURN, to * HALF_TURN, 0)
+            }
+            Mac.stroke(c.main)
+        }
+        Mac.restore(c.main)
+    }
+
+    fn width(c: Canvas, words: str, font: Font) -> i32 {
+        let line: u64 = mac_line(c, words, font)
+        let up: f64 = 0.0
+        let down: f64 = 0.0
+        let gap: f64 = 0.0
+        let w: f64 = Mac.line_size(line, mut up, mut down, mut gap)
+        Mac.release(line)
+        w.ceil().to_i32()
+    }
+}
+
+/// A bitmap to draw on: 8 bits a colour, blue first, with transparency.
+pub fn mac_bitmap(w: i32, h: i32) -> u64 needs { Objc, Mac } {
+    let space: u64 = Mac.color_space(ns("kCGColorSpaceSRGB"))
+    let c: u64 = Mac.bitmap(0, w.to_u64(), h.to_u64(), 8, 0, space, 0x2002)
+    Mac.release(space)
+    c
+}
+
+/// Saves a copied PNG with its small preview. Nothing is kept when it cannot be read.
+pub fn keep_mac_image(dir: str, png: Vec<u8>) -> Option<Item> needs { Objc, Mac, std.sys.Fs } {
+    let folder: str = keep_png(dir, png)?
+    let place: str = item_dir(dir, folder)
+    let image: u64 = load_mac_image("$place/image.png")
+    if image == 0 { return .None }
+    let size: Point = mac_image_size(image)
+    let small: Point = fit(size, 240, 160)
+    let c: u64 = mac_bitmap(small.x, small.y)
+    Mac.quality(c, 3)
+    Mac.draw_image(c, MacRect { x: 0.0, y: 0.0, w: small.x.to_f64(), h: small.y.to_f64() }, image)
+    let thumb: u64 = Mac.bitmap_image(c)
+    let done: bool = false
+    let target: u64 = Mac.image_target(file_url("$place/thumb.png"), ns("public.png"), 1, 0)
+    if target != 0 {
+        Mac.add_image(target, thumb, 0)
+        done = Mac.finish_image(target) != 0
+        Mac.release(target)
+    }
+    Mac.release(thumb)
+    Mac.release(c)
+    Mac.release(image)
+    if !done { return .None }
+    .Some(Item { kind: .Image, text: "Image ${size.x} x ${size.y}", folder, size: png.len() })
+}

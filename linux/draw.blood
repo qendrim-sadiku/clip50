@@ -1,0 +1,163 @@
+/// Draws with Cairo and Pango. `Canvas.main` is the Cairo context; `Canvas.fonts` holds Pango
+/// fonts for title, body and small text.
+namespace clip50
+
+/// The desktop's own font comes first; the last ones are on every system.
+priv const FAMILIES: str = "Adwaita Sans,Cantarell,Ubuntu Sans,Ubuntu,Noto Sans,DejaVu Sans,Sans"
+
+priv fn pango_font(px: i32, weight: i32) -> u64 needs { Cairo } {
+    let f: u64 = Cairo.font()
+    Cairo.font_family(f, cstr(FAMILIES))
+    Cairo.font_weight(f, weight)
+    // Pango counts in 1024ths of a pixel.
+    Cairo.font_size(f, (px * 1024).to_f64())
+    f
+}
+
+pub fn make_pango_fonts(dpi: i32) -> [u64; 5] needs { Cairo } {
+    [pango_font(20 * dpi / 96, 700), pango_font(14 * dpi / 96, 400), pango_font(12 * dpi / 96, 400), 0, 0]
+}
+
+pub fn free_pango_fonts(fonts: [u64; 5]) needs { Cairo } {
+    for f in fonts { if f != 0 { Cairo.free_font(f) } }
+}
+
+priv fn use_color(c: u64, color: u32) needs { Cairo } {
+    Cairo.color(c, ((color >> 16) & 255).to_f64() / 255.0, ((color >> 8) & 255).to_f64() / 255.0, (color & 255).to_f64() / 255.0)
+}
+
+/// Starts a path of a rounded rectangle. `inset` puts a thin line on whole pixels.
+pub fn round_path(c: u64, r: Rect, radius: i32, inset: f64) needs { Cairo } {
+    let x: f64 = r.left.to_f64() + inset
+    let y: f64 = r.top.to_f64() + inset
+    let right: f64 = r.right.to_f64() - inset
+    let bottom: f64 = r.bottom.to_f64() - inset
+    let most: f64 = std.num.min(right - x, bottom - y) / 2.0
+    let q: f64 = std.num.min(radius.to_f64(), most)
+    Cairo.new_path(c)
+    Cairo.arc(c, x + q, y + q, q, HALF_TURN, HALF_TURN * 1.5)
+    Cairo.arc(c, right - q, y + q, q, HALF_TURN * 1.5, HALF_TURN * 2.0)
+    Cairo.arc(c, right - q, bottom - q, q, 0.0, HALF_TURN * 0.5)
+    Cairo.arc(c, x + q, bottom - q, q, HALF_TURN * 0.5, HALF_TURN)
+    Cairo.close(c)
+}
+
+priv fn cairo_outline(c: Canvas, r: Rect, radius: i32, color: u32) needs { Cairo } {
+    round_path(c.main, r, radius * c.dpi / 96, 0.5)
+    use_color(c.main, color)
+    Cairo.line_width(c.main, 1.0)
+    Cairo.stroke(c.main)
+}
+
+/// Adds a symbol's lines to the path.
+priv fn symbol_path(c: u64, symbol: Symbol) needs { Cairo } {
+    for stroke in strokes(symbol) {
+        Cairo.new_part(c)
+        match stroke {
+            .Line { points, closed } => {
+                Cairo.move_to(c, points[0], points[1])
+                for i in 1..points.len() / 2 { Cairo.line_to(c, points[i * 2], points[i * 2 + 1]) }
+                if closed { Cairo.close(c) }
+            }
+            .Arc { x, y, r, from, to } => Cairo.arc(c, x, y, r, from * HALF_TURN, to * HALF_TURN)
+        }
+    }
+}
+
+priv fn pango_layout(c: Canvas, words: str, font: Font) -> u64 needs { Cairo } {
+    let l: u64 = Cairo.layout(c.main)
+    let index: u64 = match font { .Title => 0, .Body => 1, .Small => 2 }
+    Cairo.layout_font(l, c.fonts[index])
+    Cairo.layout_single(l, 1)
+    Cairo.layout_text(l, std.bytes.of_str(words), words.len().to_i32())
+    l
+}
+
+pub layer Pen.Cairo: Pen needs { Cairo } {
+    fn fill(c: Canvas, r: Rect, radius: i32, color: u32) -> () {
+        round_path(c.main, r, radius * c.dpi / 96, 0.0)
+        use_color(c.main, color)
+        Cairo.fill(c.main)
+    }
+
+    fn outline(c: Canvas, r: Rect, radius: i32, color: u32) -> () { cairo_outline(c, r, radius, color) }
+
+    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> () {
+        let image: u64 = Cairo.load_png(cstr(path))
+        let size: Point = Point { x: Cairo.image_width(image), y: Cairo.image_height(image) }
+        if Cairo.surface_status(image) == 0 && size.x > 0 && size.y > 0 {
+            let big: Point = cover(size, r.right - r.left, r.bottom - r.top)
+            Cairo.save(c.main)
+            round_path(c.main, r, radius * c.dpi / 96, 0.0)
+            Cairo.clip(c.main)
+            Cairo.translate(c.main, ((r.left + r.right - big.x) / 2).to_f64(), ((r.top + r.bottom - big.y) / 2).to_f64())
+            Cairo.scale(c.main, big.x.to_f64() / size.x.to_f64(), big.y.to_f64() / size.y.to_f64())
+            Cairo.source(c.main, image, 0.0, 0.0)
+            Cairo.paint(c.main)
+            Cairo.restore(c.main)
+            cairo_outline(c, r, radius, line)
+        }
+        Cairo.free_surface(image)
+    }
+
+    fn text(c: Canvas, words: str, r: Rect, font: Font, color: u32, how: Align) -> () {
+        let l: u64 = pango_layout(c, words, font)
+        Cairo.layout_width(l, (r.right - r.left) * 1024)
+        Cairo.layout_cut(l, 3)
+        let w: i32 = 0
+        let h: i32 = 0
+        Cairo.layout_size(l, mut w, mut h)
+        let x: i32 = if how == .Center { (r.left + r.right - w) / 2 } else { r.left }
+        use_color(c.main, color)
+        Cairo.move_to(c.main, x.to_f64(), ((r.top + r.bottom - h) / 2).to_f64())
+        Cairo.show_layout(c.main, l)
+        Cairo.unref(l)
+    }
+
+    fn icon(c: Canvas, symbol: Symbol, r: Rect, big: bool, color: u32) -> () {
+        let size: f64 = ((if big { 18i32 } else { 15 }) * c.dpi).to_f64() / 96.0
+        Cairo.save(c.main)
+        Cairo.translate(c.main, ((r.left + r.right).to_f64() - size) / 2.0, ((r.top + r.bottom).to_f64() - size) / 2.0)
+        Cairo.scale(c.main, size / 20.0, size / 20.0)
+        Cairo.new_path(c.main)
+        symbol_path(c.main, symbol)
+        use_color(c.main, color)
+        Cairo.line_width(c.main, 1.4)
+        Cairo.line_cap(c.main, 1)
+        Cairo.line_join(c.main, 1)
+        Cairo.stroke(c.main)
+        Cairo.restore(c.main)
+    }
+
+    fn width(c: Canvas, words: str, font: Font) -> i32 {
+        let l: u64 = pango_layout(c, words, font)
+        let w: i32 = 0
+        let h: i32 = 0
+        Cairo.layout_size(l, mut w, mut h)
+        Cairo.unref(l)
+        w
+    }
+}
+
+/// Saves a copied PNG with its small preview. Nothing is kept when it cannot be read.
+pub fn keep_x_image(dir: str, png: Vec<u8>) -> Option<Item> needs { Cairo, std.sys.Fs } {
+    let folder: str = keep_png(dir, png)?
+    let place: str = item_dir(dir, folder)
+    let image: u64 = Cairo.load_png(cstr("$place/image.png"))
+    let size: Point = Point { x: Cairo.image_width(image), y: Cairo.image_height(image) }
+    let done: bool = false
+    if Cairo.surface_status(image) == 0 && size.x > 0 && size.y > 0 {
+        let small: Point = fit(size, 240, 160)
+        let thumb: u64 = Cairo.image(0, small.x, small.y)
+        let c: u64 = Cairo.create(thumb)
+        Cairo.scale(c, small.x.to_f64() / size.x.to_f64(), small.y.to_f64() / size.y.to_f64())
+        Cairo.source(c, image, 0.0, 0.0)
+        Cairo.paint(c)
+        Cairo.destroy(c)
+        done = Cairo.save_png(thumb, cstr("$place/thumb.png")) == 0
+        Cairo.free_surface(thumb)
+    }
+    Cairo.free_surface(image)
+    if !done { return .None }
+    .Some(Item { kind: .Image, text: "Image ${size.x} x ${size.y}", folder, size: png.len() })
+}

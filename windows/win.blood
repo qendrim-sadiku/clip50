@@ -1,0 +1,376 @@
+/// The Windows functions Clip50 calls, and small helpers around them. Handles are plain `u64`s.
+namespace clip50
+
+@repr(C) @derive(Copy)
+pub struct Msg {
+    pub hwnd: u64, pub message: u32, pub pad: u32, pub wparam: u64, pub lparam: u64,
+    pub time: u32, pub x: i32, pub y: i32, pub private: u32,
+}
+
+@repr(C) @derive(Copy)
+pub struct WndClass {
+    pub size: u32, pub style: u32, pub proc: u64, pub cls_extra: i32, pub wnd_extra: i32,
+    pub instance: u64, pub icon: u64, pub cursor: u64, pub background: u64, pub menu: u64,
+    pub name: u64, pub icon_small: u64,
+}
+
+@repr(C) @derive(Copy)
+pub struct MonitorInfo { pub size: u32, pub monitor: Rect, pub work: Rect, pub flags: u32 }
+
+@derive(Copy) @repr(transparent)
+pub struct Module { priv raw: u64 }
+
+pub extern service Win {
+    fn module_handle(name: std.ffi.CStr) -> Option<Module> = "GetModuleHandleA"
+    fn own_module(name: u64) -> u64 = "GetModuleHandleW"
+    fn proc_address(module: Option<Module>, name: std.ffi.CStr) -> Option<Module> = "GetProcAddress"
+    fn create_mutex(attrs: u64, own: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn last_error() -> u32 = "GetLastError"
+    fn sleep(ms: u32) = "Sleep"
+    fn module_file(module: u64, @ptr mut out: [u16], cap: u32) -> u32 = "GetModuleFileNameW"
+    fn reg_get(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, @ptr mut out: [u16], mut bytes: u32) -> i32 = "RegGetValueW"
+    fn reg_set(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr data: [u16], bytes: u32) -> i32 = "RegSetKeyValueW"
+    fn reg_delete(root: u64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+    fn global_alloc(flags: u32, bytes: u64) -> u64 = "GlobalAlloc"
+    fn global_lock(mem: u64) -> u64 = "GlobalLock"
+    fn global_unlock(mem: u64) -> i32 = "GlobalUnlock"
+    fn global_size(mem: u64) -> u64 = "GlobalSize"
+    fn global_free(mem: u64) -> u64 = "GlobalFree"
+    fn copy_from(@ptr mut dst: [u16], src: u64, bytes: u64) = "RtlMoveMemory"
+    fn copy_to(dst: u64, @ptr src: [u16], bytes: u64) = "RtlMoveMemory"
+
+    fn copy_bytes_from(@ptr mut dst: [u8], src: u64, bytes: u64) = "RtlMoveMemory"
+    fn copy_bytes_to(dst: u64, @ptr src: [u8], bytes: u64) = "RtlMoveMemory"
+    fn drop_file(drop: u64, index: u32, @ptr mut out: [u16], cap: u32) -> u32 = "DragQueryFileW"
+    fn copy_image(image: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "CopyImage"
+
+    fn gp_startup(mut token: u64, @ptr input: [u8], output: u64) -> i32 = "GdiplusStartup"
+    fn gp_from_hbitmap(bitmap: u64, palette: u64, mut image: u64) -> i32 = "GdipCreateBitmapFromHBITMAP"
+    fn gp_load(@ptr path: [u16], mut image: u64) -> i32 = "GdipLoadImageFromFile"
+    fn gp_save(image: u64, @ptr path: [u16], @ptr encoder: [u8], params: u64) -> i32 = "GdipSaveImageToFile"
+    fn gp_width(image: u64, mut w: u32) -> i32 = "GdipGetImageWidth"
+    fn gp_height(image: u64, mut h: u32) -> i32 = "GdipGetImageHeight"
+    fn gp_dispose(image: u64) -> i32 = "GdipDisposeImage"
+    fn gp_new_bitmap(w: i32, h: i32, stride: i32, format: i32, bits: u64, mut image: u64) -> i32 = "GdipCreateBitmapFromScan0"
+    fn gp_graphics(image: u64, mut g: u64) -> i32 = "GdipGetImageGraphicsContext"
+    fn gp_on_dc(dc: u64, mut g: u64) -> i32 = "GdipCreateFromHDC"
+    fn gp_quality(g: u64, mode: i32) -> i32 = "GdipSetInterpolationMode"
+    fn gp_draw(g: u64, image: u64, x: i32, y: i32, w: i32, h: i32) -> i32 = "GdipDrawImageRectI"
+    fn gp_end_graphics(g: u64) -> i32 = "GdipDeleteGraphics"
+    fn gp_smooth(g: u64, mode: i32) -> i32 = "GdipSetSmoothingMode"
+    fn gp_offset(g: u64, mode: i32) -> i32 = "GdipSetPixelOffsetMode"
+    fn gp_flush(g: u64, wait: i32) -> i32 = "GdipFlush"
+    fn gp_path(mode: i32, mut path: u64) -> i32 = "GdipCreatePath"
+    fn gp_arc(path: u64, x: f32, y: f32, w: f32, h: f32, start: f32, sweep: f32) -> i32 = "GdipAddPathArc"
+    fn gp_close(path: u64) -> i32 = "GdipClosePathFigure"
+    fn gp_free_path(path: u64) -> i32 = "GdipDeletePath"
+    fn gp_brush(color: u32, mut brush: u64) -> i32 = "GdipCreateSolidFill"
+    fn gp_free_brush(brush: u64) -> i32 = "GdipDeleteBrush"
+    fn gp_fill_path(g: u64, brush: u64, path: u64) -> i32 = "GdipFillPath"
+    fn gp_pen(color: u32, width: f32, unit: i32, mut pen: u64) -> i32 = "GdipCreatePen1"
+    fn gp_free_pen(pen: u64) -> i32 = "GdipDeletePen"
+    fn gp_draw_path(g: u64, pen: u64, path: u64) -> i32 = "GdipDrawPath"
+    fn gp_clip(g: u64, path: u64, mode: i32) -> i32 = "GdipSetClipPath"
+    fn gp_unclip(g: u64) -> i32 = "GdipResetClip"
+    fn window_attribute(hwnd: u64, what: u32, @ptr value: [u32], bytes: u32) -> i32 = "DwmSetWindowAttribute"
+    fn text_size(dc: u64, @ptr text: [u16], len: i32, mut size: Point) -> i32 = "GetTextExtentPoint32W"
+    fn reg_get_bytes(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64, @ptr mut out: [u8], mut bytes: u32) -> i32 = "RegGetValueW"
+    fn gp_to_hbitmap(image: u64, mut bitmap: u64, back: u32) -> i32 = "GdipCreateHBITMAPFromBitmap"
+
+    fn set_dpi_context(context: i64) -> i32 = "SetProcessDpiAwarenessContext"
+    fn register_class(c: WndClass) -> u16 = "RegisterClassExW"
+    fn create_window(ex: u32, @ptr class: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
+        parent: u64, menu: u64, instance: u64, param: u64) -> u64 = "CreateWindowExW"
+    fn find_window(@ptr class: [u16], title: u64) -> u64 = "FindWindowW"
+    fn is_window(hwnd: u64) -> i32 = "IsWindow"
+    fn show_window(hwnd: u64, how: i32) -> i32 = "ShowWindow"
+    fn set_window_pos(hwnd: u64, after: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn dpi_for_window(hwnd: u64) -> u32 = "GetDpiForWindow"
+    fn foreground() -> u64 = "GetForegroundWindow"
+    fn set_foreground(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn allow_foreground(pid: u32) -> i32 = "AllowSetForegroundWindow"
+    fn post(hwnd: u64, message: u32, wparam: u64, lparam: u64) -> i32 = "PostMessageW"
+    fn get_message(mut m: Msg, hwnd: u64, first: u32, last: u32) -> i32 = "GetMessageW"
+    fn translate(m: Msg) -> i32 = "TranslateMessage"
+    fn dispatch(m: Msg) -> i64 = "DispatchMessageW"
+    fn set_timer(hwnd: u64, id: u64, ms: u32, proc: u64) -> u64 = "SetTimer"
+    fn load_cursor(instance: u64, id: u64) -> u64 = "LoadCursorW"
+    fn load_icon(instance: u64, id: u64) -> u64 = "LoadIconW"
+    fn message_box(hwnd: u64, @ptr text: [u16], @ptr title: [u16], flags: u32) -> i32 = "MessageBoxW"
+
+    fn register_hotkey(hwnd: u64, id: i32, mods: u32, key: u32) -> i32 = "RegisterHotKey"
+    fn unregister_hotkey(hwnd: u64, id: i32) -> i32 = "UnregisterHotKey"
+    fn key_state(key: i32) -> i16 = "GetKeyState"
+    fn async_key_state(key: i32) -> i16 = "GetAsyncKeyState"
+    fn map_key(code: u32, kind: u32) -> u32 = "MapVirtualKeyW"
+    fn key_name(lparam: i32, @ptr mut out: [u16], cap: i32) -> i32 = "GetKeyNameTextW"
+    fn send_input(count: u32, @ptr inputs: [u8], size: i32) -> u32 = "SendInput"
+
+    fn listen_clipboard(hwnd: u64) -> i32 = "AddClipboardFormatListener"
+    fn open_clipboard(hwnd: u64) -> i32 = "OpenClipboard"
+    fn close_clipboard() -> i32 = "CloseClipboard"
+    fn empty_clipboard() -> i32 = "EmptyClipboard"
+    fn clipboard_data(format: u32) -> u64 = "GetClipboardData"
+    fn set_clipboard_data(format: u32, mem: u64) -> u64 = "SetClipboardData"
+    fn clipboard_has(format: u32) -> i32 = "IsClipboardFormatAvailable"
+    fn clipboard_sequence() -> u32 = "GetClipboardSequenceNumber"
+    fn clipboard_format(@ptr name: [u16]) -> u32 = "RegisterClipboardFormatW"
+
+    fn cursor_pos(mut p: Point) -> i32 = "GetCursorPos"
+    fn monitor_at(move p: Point, flags: u32) -> u64 = "MonitorFromPoint"
+    fn monitor_info(monitor: u64, mut info: MonitorInfo) -> i32 = "GetMonitorInfoW"
+
+    fn begin_paint(hwnd: u64, @ptr mut paint: [u64]) -> u64 = "BeginPaint"
+    fn end_paint(hwnd: u64, @ptr paint: [u64]) -> i32 = "EndPaint"
+    fn invalidate(hwnd: u64, rect: u64, erase: i32) -> i32 = "InvalidateRect"
+    fn fill(dc: u64, r: Rect, brush: u64) -> i32 = "FillRect"
+    fn draw_text(dc: u64, @ptr text: [u16], len: i32, mut r: Rect, flags: u32) -> i32 = "DrawTextW"
+    fn compatible_dc(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn compatible_bitmap(dc: u64, w: i32, h: i32) -> u64 = "CreateCompatibleBitmap"
+    fn select(dc: u64, object: u64) -> u64 = "SelectObject"
+    fn blit(dst: u64, x: i32, y: i32, w: i32, h: i32, src: u64, sx: i32, sy: i32, op: u32) -> i32 = "BitBlt"
+    fn delete_object(object: u64) -> i32 = "DeleteObject"
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn solid_brush(color: u32) -> u64 = "CreateSolidBrush"
+    fn text_color(dc: u64, color: u32) -> u32 = "SetTextColor"
+    fn back_mode(dc: u64, mode: i32) -> i32 = "SetBkMode"
+    fn create_font(h: i32, w: i32, esc: i32, orient: i32, weight: i32, italic: u32, under: u32, strike: u32,
+        charset: u32, out: u32, clip: u32, quality: u32, pitch: u32, @ptr face: [u16]) -> u64 = "CreateFontW"
+
+    fn popup_menu() -> u64 = "CreatePopupMenu"
+    fn append_menu(menu: u64, flags: u32, id: u64, @ptr text: [u16]) -> i32 = "AppendMenuW"
+    fn track_menu(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> i32 = "TrackPopupMenu"
+    fn destroy_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn notify_icon(op: u32, @ptr data: [u8]) -> i32 = "Shell_NotifyIconW"
+}
+
+/// UTF-16 text with the closing zero Windows expects.
+pub fn wide(text: str) -> Vec<u16> {
+    let out: Vec<u16> = std.utf16.utf8_to_utf16(text)
+    out.push(0)
+    out
+}
+
+/// A wide text that stays in memory for the life of the program.
+pub fn wide_forever(text: str) -> u64 needs { Win } {
+    let units: Vec<u16> = wide(text)
+    let mem: u64 = Win.global_alloc(0, units.len() * 2)
+    Win.copy_to(mem, units, units.len() * 2)
+    mem
+}
+
+priv const CF_BITMAP: u32 = 2
+priv const CF_UNICODETEXT: u32 = 13
+priv const CF_HDROP: u32 = 15
+/// Longer texts are not kept, so one huge copy cannot slow down every later save.
+priv const MAX_UNITS: u64 = 1_000_000
+
+/// What was found on the clipboard.
+pub enum Copied {
+    Nothing,
+    Text(str),
+    /// Full paths of copied files.
+    Files(Vec<str>),
+    /// An image that a program offered as a ready PNG file.
+    Png(Vec<u8>),
+    /// Any other image, as a GDI+ image that the receiver must free.
+    Picture(u64),
+}
+
+/// Another program can hold the clipboard for a moment, so opening it is retried.
+priv fn open_clipboard_patiently(hwnd: u64) -> bool needs { Win } {
+    for _ in 0..20u64 {
+        if Win.open_clipboard(hwnd) != 0 { return true }
+        Win.sleep(10)
+    }
+    false
+}
+
+/// Password managers mark what they copy with these formats so that history tools skip it.
+priv fn clipboard_is_private() -> bool needs { Win } {
+    Win.clipboard_has(Win.clipboard_format(wide("ExcludeClipboardContentFromMonitorProcessing"))) != 0
+        || Win.clipboard_has(Win.clipboard_format(wide("Clipboard Viewer Ignore"))) != 0
+}
+
+priv fn read_files() -> Vec<str> needs { Win } {
+    let out: Vec<str> = []
+    let drop: u64 = Win.clipboard_data(CF_HDROP)
+    if drop == 0 { return out }
+    let buf: Vec<u16> = Vec.filled(32768, 0)
+    let count: u32 = Win.drop_file(drop, std.u32.MAX, mut buf, 0)
+    for i in 0..count {
+        let n: u64 = Win.drop_file(drop, i, mut buf, 32768).to_u64()
+        out.push(std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..n]))
+    }
+    out
+}
+
+priv fn read_text() -> str needs { Win } {
+    let units: Vec<u16> = []
+    let mem: u64 = Win.clipboard_data(CF_UNICODETEXT)
+    if mem != 0 {
+        let count: u64 = Win.global_size(mem) / 2
+        let src: u64 = Win.global_lock(mem)
+        if src != 0 {
+            if count > 0 && count <= MAX_UNITS {
+                units = Vec.filled(count, 0)
+                Win.copy_from(mut units, src, count * 2)
+            }
+            let _ = Win.global_unlock(mem)
+        }
+    }
+    let end: u64 = 0
+    while end < units.len() && units[end] != 0 { end += 1 }
+    std.utf16.utf16_to_utf8_lossy(units.view_of()[0..end])
+}
+
+priv fn read_png() -> Vec<u8> needs { Win } {
+    let out: Vec<u8> = []
+    let mem: u64 = Win.clipboard_data(Win.clipboard_format(wide("PNG")))
+    if mem == 0 { return out }
+    let count: u64 = Win.global_size(mem)
+    let src: u64 = Win.global_lock(mem)
+    if src != 0 {
+        if count <= MAX_IMAGE_BYTES {
+            out = Vec.filled(count, 0)
+            Win.copy_bytes_from(mut out, src, count)
+        }
+        let _ = Win.global_unlock(mem)
+    }
+    out
+}
+
+/// Files win over text, and text over images: Word and Excel add a picture to every text copy.
+priv fn read_open_clipboard() -> Copied needs { Win } {
+    if Win.clipboard_has(CF_HDROP) != 0 { return .Files(read_files()) }
+    if Win.clipboard_has(CF_UNICODETEXT) != 0 {
+        let text: str = read_text()
+        if !text.trim().is_empty() { return .Text(text) }
+    }
+    let png: Vec<u8> = read_png()
+    if png.len() > 0 { return .Png(move png) }
+    if Win.clipboard_has(CF_BITMAP) != 0 {
+        let image: u64 = picture_of_bitmap(Win.clipboard_data(CF_BITMAP))
+        if image != 0 { return .Picture(image) }
+    }
+    .Nothing
+}
+
+pub fn read_clipboard(hwnd: u64) -> Copied needs { Win } {
+    if clipboard_is_private() || !open_clipboard_patiently(hwnd) { return .Nothing }
+    let found: Copied = read_open_clipboard()
+    let _ = Win.close_clipboard()
+    move found
+}
+
+/// One format to put on the clipboard: its number and the memory or bitmap that holds it.
+@derive(Copy)
+pub struct Part { pub format: u32, pub handle: u64 }
+
+priv fn part_of_bytes(format: u32, data: [u8]) -> Part needs { Win } {
+    let mem: u64 = Win.global_alloc(2, data.len())
+    if mem == 0 { return Part { format, handle: 0 } }
+    let dst: u64 = Win.global_lock(mem)
+    Win.copy_bytes_to(dst, data, data.len())
+    let _ = Win.global_unlock(mem)
+    Part { format, handle: mem }
+}
+
+pub fn text_parts(text: str) -> Vec<Part> needs { Win } {
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    for unit in wide(text) { data.push_u16_le(unit) }
+    [part_of_bytes(CF_UNICODETEXT, data)]
+}
+
+/// The files as Explorer copies them: a `DROPFILES` header, then the paths.
+pub fn file_parts(paths: Vec<str>) -> Vec<Part> needs { Win } {
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    data.push_u32_le(20)
+    data.push_u64_le(0)
+    data.push_u32_le(0)
+    data.push_u32_le(1)
+    for path in paths {
+        for unit in wide(path) { data.push_u16_le(unit) }
+    }
+    data.push_u16_le(0)
+    // 1 means copy: the saved files must never be moved away.
+    let effect: [u8; 4] = [1, 0, 0, 0]
+    [part_of_bytes(CF_HDROP, data), part_of_bytes(Win.clipboard_format(wide("Preferred DropEffect")), effect)]
+}
+
+/// The PNG itself for programs that take it, and a plain bitmap for all others.
+pub fn image_parts(path: str, png: Vec<u8>) -> Vec<Part> needs { Win } {
+    [Part { format: CF_BITMAP, handle: bitmap_of_file(path) }, part_of_bytes(Win.clipboard_format(wide("PNG")), png)]
+}
+
+/// Replaces the clipboard with `parts`. It is marked so that history tools, which already saw
+/// this when it was first copied, do not save it again.
+pub fn write_clipboard(hwnd: u64, parts: Vec<Part>) -> bool needs { Win } {
+    for p in parts { if p.handle == 0 { return false } }
+    if !open_clipboard_patiently(hwnd) { return false }
+    let _ = Win.empty_clipboard()
+    let done: bool = true
+    for p in parts {
+        if Win.set_clipboard_data(p.format, p.handle) == 0 { done = false }
+    }
+    let mark: [u8; 4] = [0, 0, 0, 0]
+    for name in ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"] {
+        let p: Part = part_of_bytes(Win.clipboard_format(wide(name)), mark)
+        let _ = Win.set_clipboard_data(p.format, p.handle)
+    }
+    let _ = Win.close_clipboard()
+    done
+}
+
+pub fn is_down(key: i32) -> bool needs { Win } { Win.async_key_state(key) < 0 }
+
+priv fn push_key(mut out: std.bytes.Bytes, key: u16, up: bool) {
+    out.push_u32_le(1)
+    out.push_u32_le(0)
+    out.push_u16_le(key)
+    out.push_u16_le(0)
+    out.push_u32_le(if up { 2 } else { 0 })
+    for _ in 0..3u64 { out.push_u64_le(0) }
+}
+
+/// Presses Ctrl+V in the active window, first letting go of any modifier still held down.
+pub fn send_paste() -> bool needs { Win } {
+    let keys: std.bytes.Bytes = std.bytes.Bytes.new()
+    for key in [0xA0u16, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C] {
+        if is_down(key.to_i32()) { push_key(mut keys, key, true) }
+    }
+    push_key(mut keys, 0x11, false)
+    push_key(mut keys, 0x56, false)
+    push_key(mut keys, 0x56, true)
+    push_key(mut keys, 0x11, true)
+    let count: u32 = (keys.len() / 40).to_u32()
+    Win.send_input(count, keys, 40) == count
+}
+
+pub fn key_label(key: u32) -> str needs { Win } {
+    let scan: u32 = Win.map_key(key, 4)
+    let extended: u32 = if (scan & 0xFF00) != 0 { 1 } else { 0 }
+    let buf: Vec<u16> = Vec.filled(64, 0)
+    let n: i32 = Win.key_name((((scan & 0xFF) << 16) | (extended << 24)).to_i32(), mut buf, 64)
+    if n <= 0 { return "key $key" }
+    std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..n.to_u64()])
+}
+
+pub fn shortcut_label(s: Shortcut) -> str needs { Win } { "${s.prefix()}${key_label(s.key)}" }
+
+/// Adds (0), updates (1) or removes (2) the tray icon. The bytes are a `NOTIFYICONDATAW`.
+pub fn tray(hwnd: u64, op: u32, icon: u64, tip: str) -> bool needs { Win } {
+    let d: std.bytes.Bytes = std.bytes.Bytes.with_capacity(976)
+    d.push_u32_le(976)
+    d.push_u32_le(0)
+    d.push_u64_le(hwnd)
+    d.push_u32_le(1)
+    d.push_u32_le(7)
+    d.push_u32_le(WM_TRAY)
+    d.push_u32_le(0)
+    d.push_u64_le(icon)
+    let units: Vec<u16> = std.utf16.utf8_to_utf16(tip)
+    for i in 0..std.num.min(units.len(), 127) { d.push_u16_le(units[i]) }
+    while d.len() < 976 { d.push_byte(0) }
+    Win.notify_icon(op, d) != 0
+}

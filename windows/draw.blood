@@ -1,0 +1,126 @@
+/// Draws with GDI (text) and GDI+ (shapes and images) on an off-screen bitmap.
+namespace clip50
+
+priv const TEXT_LEFT: u32 = 0x8824
+priv const TEXT_CENTER: u32 = 0x8825
+
+priv fn font(px: i32, weight: i32, face: str) -> u64 needs { Win } {
+    Win.create_font(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, wide(face))
+}
+
+/// Title, body, small, big symbols and small symbols, for one screen scaling.
+pub fn make_fonts(dpi: i32) -> [u64; 5] needs { Win } {
+    [
+        font(20 * dpi / 96, 600, "Segoe UI Variable Display"),
+        font(14 * dpi / 96, 400, "Segoe UI Variable Text"),
+        font(12 * dpi / 96, 400, "Segoe UI Variable Small"),
+        font(18 * dpi / 96, 400, "Segoe Fluent Icons"),
+        font(15 * dpi / 96, 400, "Segoe Fluent Icons"),
+    ]
+}
+
+pub fn free_fonts(fonts: [u64; 5]) needs { Win } {
+    for one in fonts { let _ = Win.delete_object(one) }
+}
+
+priv fn font_index(f: Font) -> u64 {
+    match f { .Title => 0, .Body => 1, .Small => 2 }
+}
+
+/// The character for a symbol in the "Segoe Fluent Icons" font.
+priv fn glyph(s: Symbol) -> str {
+    match s {
+        .Search => "\u{E721}"
+        .Settings => "\u{E713}"
+        .Back => "\u{E72B}"
+        .Delete => "\u{E74D}"
+        .Close => "\u{E711}"
+        .Link => "\u{E71B}"
+        .File => "\u{E8A5}"
+        .Keyboard => "\u{E765}"
+        .Power => "\u{E7E8}"
+        .Clipboard => "\u{E77F}"
+    }
+}
+
+priv fn opaque(color: u32) -> u32 { color | 0xFF00_0000 }
+
+/// GDI wants 0xBBGGRR.
+priv fn gdi_color(c: u32) -> u32 { ((c & 0xFF) << 16) | (c & 0xFF00) | (c >> 16) }
+
+/// A rounded rectangle. `inset` moves its edge inwards, so that a thin line falls on pixels.
+priv fn rounded(r: Rect, radius: i32, inset: f32) -> u64 needs { Win } {
+    let path: u64 = 0
+    let _ = Win.gp_path(0, mut path)
+    let x: f32 = r.left.to_f32() + inset
+    let y: f32 = r.top.to_f32() + inset
+    let right: f32 = r.right.to_f32() - inset
+    let bottom: f32 = r.bottom.to_f32() - inset
+    let d: f32 = std.num.max(radius * 2, 1).to_f32()
+    let _ = Win.gp_arc(path, x, y, d, d, 180.0, 90.0)
+    let _ = Win.gp_arc(path, right - d, y, d, d, 270.0, 90.0)
+    let _ = Win.gp_arc(path, right - d, bottom - d, d, d, 0.0, 90.0)
+    let _ = Win.gp_arc(path, x, bottom - d, d, d, 90.0, 90.0)
+    let _ = Win.gp_close(path)
+    path
+}
+
+priv fn draw_words(c: Canvas, words: str, r: Rect, font: u64, color: u32, how: u32) needs { Win } {
+    let _ = Win.gp_flush(c.shapes, 1)
+    let area: Rect = r
+    let _ = Win.select(c.main, font)
+    let _ = Win.text_color(c.main, gdi_color(color))
+    let _ = Win.draw_text(c.main, wide(words), -1, mut area, how)
+}
+
+priv fn draw_outline(c: Canvas, r: Rect, radius: i32, color: u32) needs { Win } {
+    let path: u64 = rounded(r, radius * c.dpi / 96, 0.5)
+    let pen: u64 = 0
+    let _ = Win.gp_pen(opaque(color), 1.0, 2, mut pen)
+    let _ = Win.gp_draw_path(c.shapes, pen, path)
+    let _ = Win.gp_free_pen(pen)
+    let _ = Win.gp_free_path(path)
+}
+
+/// `Canvas.main` is a GDI device context for text, `Canvas.shapes` a GDI+ graphics for the rest.
+pub layer Pen.Gdi: Pen needs { Win } {
+    fn fill(c: Canvas, r: Rect, radius: i32, color: u32) -> () {
+        let path: u64 = rounded(r, radius * c.dpi / 96, 0.0)
+        let brush: u64 = 0
+        let _ = Win.gp_brush(opaque(color), mut brush)
+        let _ = Win.gp_fill_path(c.shapes, brush, path)
+        let _ = Win.gp_free_brush(brush)
+        let _ = Win.gp_free_path(path)
+    }
+
+    fn outline(c: Canvas, r: Rect, radius: i32, color: u32) -> () { draw_outline(c, r, radius, color) }
+
+    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> () {
+        let image: u64 = load_picture(path)
+        if image == 0 { return }
+        let size: Point = cover(picture_size(image), r.right - r.left, r.bottom - r.top)
+        let shape: u64 = rounded(r, radius * c.dpi / 96, 0.0)
+        let _ = Win.gp_clip(c.shapes, shape, 0)
+        let _ = Win.gp_draw(c.shapes, image, (r.left + r.right - size.x) / 2, (r.top + r.bottom - size.y) / 2, size.x, size.y)
+        let _ = Win.gp_unclip(c.shapes)
+        let _ = Win.gp_free_path(shape)
+        let _ = Win.gp_dispose(image)
+        draw_outline(c, r, radius, line)
+    }
+
+    fn text(c: Canvas, words: str, r: Rect, font: Font, color: u32, how: Align) -> () {
+        draw_words(c, words, r, c.fonts[font_index(font)], color, if how == .Left { TEXT_LEFT } else { TEXT_CENTER })
+    }
+
+    fn icon(c: Canvas, symbol: Symbol, r: Rect, big: bool, color: u32) -> () {
+        draw_words(c, glyph(symbol), r, c.fonts[if big { 3u64 } else { 4 }], color, TEXT_CENTER)
+    }
+
+    fn width(c: Canvas, words: str, font: Font) -> i32 {
+        let units: Vec<u16> = std.utf16.utf8_to_utf16(words)
+        let size: Point = Point { x: 0, y: 0 }
+        let _ = Win.select(c.main, c.fonts[font_index(font)])
+        let _ = Win.text_size(c.main, units, units.len().to_i32(), mut size)
+        size.x
+    }
+}

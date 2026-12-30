@@ -1,0 +1,44 @@
+# Builds Clip50.app and tries it out on an Apple silicon and an Intel Mac. The results go to
+# branches named result-*, which hold only the newest run.
+name: mac
+on: { push: { branches: [main] } }
+permissions: { contents: write }
+concurrency: { group: mac, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Blood
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz
+          echo "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1  $RUNNER_TEMP/blood.tgz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/blood"; tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -name blood -type f -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - name: Build
+        run: mkdir out; set -o pipefail; bash mac/package.sh out 2>&1 | tee out/build.log
+      - if: always()
+        run: bash mac/test/publish.sh result-build out
+      - uses: actions/upload-artifact@v4
+        with: { name: app, path: out, retention-days: 1 }
+  test:
+    needs: build
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, chip: arm64 }, { os: macos-15-intel, chip: x64 }] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: app }
+      - name: Test
+        run: |
+          mkdir out; ditto -x -k app/*.zip app; uname -m > out/test.log; sw_vers >> out/test.log
+          swiftc -O mac/test/test.swift -o t_test; swiftc -O mac/test/target.swift -o t_target
+          set -o pipefail
+          perl -e 'alarm 240; exec @ARGV' ./t_test "$PWD/app/Clip50.app/Contents/MacOS/Clip50" "$PWD/t_target" "$PWD/out" 2>&1 | tee -a out/test.log
+      - if: always()
+        run: |
+          screencapture -x out/screen.png || true
+          cp ~/Library/Logs/DiagnosticReports/Clip50* out/ 2>/dev/null || true
+          bash mac/test/publish.sh result-${{ matrix.chip }} out

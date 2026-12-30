@@ -1,0 +1,94 @@
+/// The saved contents of copied images and small files, under `data` in Clip50's folder.
+/// An image is `data/<id>/image.png` with `thumb.png`; file number 2 of a copy is
+/// `data/<id>/2/<its name>`.
+namespace clip50
+
+/// All files of one copy together.
+pub const MAX_FILE_BYTES: u64 = 10_485_760
+pub const MAX_IMAGE_BYTES: u64 = 20_971_520
+priv const MAX_FILES: u64 = 100
+
+priv fn data_dir(dir: str) -> str { std.path.join(dir, "data") }
+
+pub fn item_dir(dir: str, folder: str) -> str { std.path.join(data_dir(dir), folder) }
+
+/// The last part of a path. A Linux file name may hold a backslash.
+pub fn leaf_name(path: str) -> str {
+    let start: u64 = 0
+    for i in 0..path.len() {
+        if (path.byte(i) == 92 && std.os.target() is .Windows) || path.byte(i) == 47 { start = i + 1 }
+    }
+    path[start..path.len()].clone()
+}
+
+priv fn content_id(prefix: str, h: std.hash.Blake3) -> str {
+    let digest: [u8; 32] = h.finish()
+    "$prefix${std.enc.hex_str(digest[0..16])}"
+}
+
+/// Saves copies of the files. Nothing is kept when they are over the limit together, or when one
+/// is a folder or cannot be read.
+pub fn keep_files(dir: str, paths: Vec<str>) -> Option<Item> needs { std.sys.Fs } {
+    if paths.len() == 0 || paths.len() > MAX_FILES { return .None }
+    let left: u64 = MAX_FILE_BYTES
+    let bodies: Vec<std.bytes.Bytes> = []
+    let names: Vec<str> = []
+    let hash: std.hash.Blake3 = std.hash.Blake3.new()
+    for path in paths {
+        let body: std.bytes.Bytes = try { std.sys.Fs.read_regular_bounded(path, left)? } catch { _ => { return .None } }
+        if body.len() > left { return .None }
+        left -= body.len()
+        let name: str = leaf_name(path)
+        hash.update("$name/${body.len()}/")
+        hash.update(body.view_of())
+        names.push(name)
+        bodies.push(move body)
+    }
+    let folder: str = content_id("files-", hash)
+    let saved: bool = try {
+        for i in 0..names.len() {
+            let place: str = std.path.join(item_dir(dir, folder), "${i + 1}")
+            std.sys.Fs.make_dir_all(place)?
+            std.sys.Fs.write(std.path.join(place, names[i]), bodies[i].view_of().to_vec())?
+        }
+        true
+    } catch { _ => false }
+    if !saved { return .None }
+    .Some(Item { kind: .Files, text: std.text.join(names, "\n"), folder, size: MAX_FILE_BYTES - left })
+}
+
+/// Where the saved copies of an item's files are, as full paths.
+pub fn stored_files(dir: str, item: Item) -> Vec<str> {
+    let out: Vec<str> = []
+    let names: Vec<str> = item.text.split("\n")
+    for i in 0..names.len() {
+        let path: str = "${item_dir(dir, item.folder)}/${i + 1}/${names[i]}"
+        out.push(if std.os.target() is .Windows { path.replace("/", "\\") } else { path })
+    }
+    out
+}
+
+/// Saves PNG bytes and returns the folder they are in.
+pub fn keep_png(dir: str, png: Vec<u8>) -> Option<str> needs { std.sys.Fs } {
+    if png.len() == 0 || png.len() > MAX_IMAGE_BYTES { return .None }
+    let hash: std.hash.Blake3 = std.hash.Blake3.new()
+    hash.update(png)
+    let folder: str = content_id("image-", hash)
+    try {
+        std.sys.Fs.make_dir_all(item_dir(dir, folder))?
+        std.sys.Fs.write(std.path.join(item_dir(dir, folder), "image.png"), png)?
+        .Some(folder)
+    } catch { _ => .None }
+}
+
+/// Deletes the contents of items that are no longer in the history.
+pub fn sweep(dir: str, h: History) needs { std.sys.Fs } {
+    let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(data_dir(dir)) ?? []
+    for entry in found {
+        // Only folders this program makes are ever deleted.
+        if !entry.name.starts_with("image-") && !entry.name.starts_with("files-") { continue }
+        let used: bool = false
+        for it in h.items { if it.folder == entry.name { used = true } }
+        if !used { let _ = try std.sys.Fs.remove_tree(item_dir(dir, entry.name)) }
+    }
+}

@@ -1,0 +1,64 @@
+/// What macOS decides: light or dark, the accent colour, and starting at sign-in.
+namespace clip50
+
+priv fn mac_channel(color: u64, name: str) -> u32 needs { Objc } {
+    let v: f64 = Objc.real(color, sel(name))
+    (std.num.min(std.num.max(v, 0.0), 1.0) * 255.0).to_u32()
+}
+
+pub fn mac_theme() -> Theme needs { Objc, Mac } {
+    let app: u64 = ask(class("NSApplication"), "sharedApplication")
+    let dark: bool = text_of(ask(ask(app, "effectiveAppearance"), "name")).contains("Dark")
+    let accent: u32 = if dark { 0x0A84FF } else { 0x007AFF }
+    let space: u64 = ask(class("NSColorSpace"), "sRGBColorSpace")
+    let color: u64 = ask1(ask(class("NSColor"), "controlAccentColor"), "colorUsingColorSpace:", space)
+    if color != 0 {
+        accent = (mac_channel(color, "redComponent") << 16) | (mac_channel(color, "greenComponent") << 8) | mac_channel(color, "blueComponent")
+    }
+    if dark { Theme { on_accent: 0xFFFFFF, ..Theme.night(accent) } } else { Theme.light(accent) }
+}
+
+priv fn mac_home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "." }
+
+pub fn mac_data_folder() -> str needs { std.sys.Env } { "${mac_home()}/Library/Application Support/Clip50" }
+
+priv fn agent_file() -> str needs { std.sys.Env } { "${mac_home()}/Library/LaunchAgents/clip50.plist" }
+
+priv fn mac_program() -> str needs { Mac } {
+    let buf: Vec<u8> = Vec.filled(4096, 0)
+    let size: u32 = 4096
+    if Mac.program_path(mut buf, mut size) != 0 { return "" }
+    let end: u64 = 0
+    while end < buf.len() && buf[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(buf.view_of()[0..end])
+}
+
+/// The file macOS reads at sign-in. It is the only record of the choice.
+pub fn agent_text(program: str) -> str {
+    let path: str = program.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>clip50</string>\n<key>ProgramArguments</key><array><string>$path</string><string>--hidden</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
+}
+
+pub fn mac_starts() -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.exists(agent_file()) ?? false }
+
+pub fn set_mac_starts(on: bool) -> bool needs { Mac, std.sys.Env, std.sys.Fs } {
+    try {
+        if on {
+            let program: str = mac_program()
+            if program.is_empty() { return false }
+            std.sys.Fs.make_dir_all("${mac_home()}/Library/LaunchAgents")?
+            std.sys.write_text(agent_file(), agent_text(program))?
+        } else {
+            std.sys.Fs.remove(agent_file())?
+        }
+        true
+    } catch { _ => false }
+}
+
+/// If the app was moved since the switch was turned on, writes its new place.
+pub fn follow_moved_app() needs { Mac, std.sys.Env, std.sys.Fs } {
+    if !mac_starts() { return }
+    let old: str = std.sys.Fs.read_text(agent_file()) ?? ""
+    let program: str = mac_program()
+    if !program.is_empty() && old != agent_text(program) { let _ = set_mac_starts(true) }
+}

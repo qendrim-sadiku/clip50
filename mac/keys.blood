@@ -1,0 +1,63 @@
+/// Keys on the Mac. Settings keep the same key numbers as on Windows; this table turns the Mac's
+/// key codes, which stand for places on the keyboard, into them and back.
+namespace clip50
+
+/// Key numbers by Mac key code; 0 means a key that cannot be used.
+priv fn mac_codes() -> Vec<u32> {
+    [
+        65, 83, 68, 70, 72, 71, 90, 88, 67, 86, 0, 66, 81, 87, 69, 82, // 0: A S D F H G Z X C V - B Q W E R
+        89, 84, 49, 50, 51, 52, 54, 53, 187, 57, 55, 189, 56, 48, 221, 79, // 16: Y T 1 2 3 4 6 5 = 9 7 - 8 0 ] O
+        85, 219, 73, 80, 13, 76, 74, 222, 75, 186, 220, 188, 191, 78, 77, 190, // 32: U [ I P Enter L J ' K ; \ , / N M .
+        9, 32, 192, 8, 0, 27, 91, 91, 16, 20, 18, 17, 16, 18, 17, 0, // 48: Tab Space ` Backspace - Esc, then modifiers
+    ]
+}
+
+priv fn mac_special() -> Vec<u32> {
+    // Pairs of Mac key code and key number: F1 to F12, then the keys around the arrows.
+    [
+        122, 112, 120, 113, 99, 114, 118, 115, 96, 116, 97, 117, 98, 118, 100, 119, 101, 120, 109, 121, 103, 122, 111, 123,
+        115, 36, 116, 33, 117, 46, 119, 35, 121, 34, 123, 37, 124, 39, 125, 40, 126, 38, 76, 13,
+    ]
+}
+
+pub fn code_of_mac_key(key: u32) -> u32 {
+    let codes: Vec<u32> = mac_codes()
+    if key.to_u64() < codes.len() { return codes[key.to_u64()] }
+    let pairs: Vec<u32> = mac_special()
+    for i in 0..pairs.len() / 2 { if pairs[i * 2] == key { return pairs[i * 2 + 1] } }
+    0
+}
+
+pub fn mac_key_of_code(code: u32) -> Option<u32> {
+    if code == 0 { return .None }
+    let codes: Vec<u32> = mac_codes()
+    for i in 0..codes.len() { if codes[i] == code { return .Some(i.to_u32()) } }
+    let pairs: Vec<u32> = mac_special()
+    for i in 0..pairs.len() / 2 { if pairs[i * 2 + 1] == code { return .Some(pairs[i * 2]) } }
+    .None
+}
+
+/// The modifiers in an event: Shift, Control, Option and Command. Command takes the place of Win.
+pub fn mods_of_mac(flags: u64) -> u32 {
+    let out: u32 = 0
+    if (flags & 0x20000) != 0 { out = out | MOD_SHIFT }
+    if (flags & 0x40000) != 0 { out = out | MOD_CTRL }
+    if (flags & 0x80000) != 0 { out = out | MOD_ALT }
+    if (flags & 0x100000) != 0 { out = out | MOD_WIN }
+    out
+}
+
+/// The same for `RegisterEventHotKey`, which has its own numbers.
+pub fn hotkey_mods(mods: u32) -> u32 {
+    let out: u32 = 0
+    if (mods & MOD_WIN) != 0 { out = out | 256 }
+    if (mods & MOD_SHIFT) != 0 { out = out | 512 }
+    if (mods & MOD_ALT) != 0 { out = out | 2048 }
+    if (mods & MOD_CTRL) != 0 { out = out | 4096 }
+    out
+}
+
+/// The shortcut with the names on a Mac keyboard, such as `Control + Option + V`.
+pub fn mac_shortcut_words(s: Shortcut) -> str {
+    shortcut_words(s).replace("Ctrl + ", "Control + ").replace("Alt + ", "Option + ").replace("Win + ", "Command + ")
+}

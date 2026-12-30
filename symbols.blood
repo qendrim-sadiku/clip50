@@ -1,0 +1,72 @@
+/// The symbols as lines, for systems without a symbol font. They fill a square of 20 by 20.
+namespace clip50
+
+pub const HALF_TURN: f64 = 3.141592653589793
+
+pub enum Stroke {
+    /// Points as x, y, x, y.
+    Line { points: Vec<f64>, closed: bool },
+    /// Clockwise on screen; 1.0 is half a turn.
+    Arc { x: f64, y: f64, r: f64, from: f64, to: f64 },
+}
+
+pub fn strokes(s: Symbol) -> Vec<Stroke> {
+    match s {
+        .Search => [
+            .Arc { x: 8.5, y: 8.5, r: 5.5, from: 0.0, to: 2.0 },
+            .Line { points: [12.6, 12.6, 17.0, 17.0], closed: false },
+        ]
+        .Settings => [
+            .Line { points: [3.0, 6.0, 9.0, 6.0], closed: false },
+            .Arc { x: 11.5, y: 6.0, r: 2.2, from: 0.0, to: 2.0 },
+            .Line { points: [14.0, 6.0, 17.0, 6.0], closed: false },
+            .Line { points: [3.0, 14.0, 6.0, 14.0], closed: false },
+            .Arc { x: 8.5, y: 14.0, r: 2.2, from: 0.0, to: 2.0 },
+            .Line { points: [11.0, 14.0, 17.0, 14.0], closed: false },
+        ]
+        .Back => [
+            .Line { points: [17.0, 10.0, 3.5, 10.0], closed: false },
+            .Line { points: [9.0, 4.5, 3.5, 10.0, 9.0, 15.5], closed: false },
+        ]
+        .Delete => [
+            .Line { points: [3.0, 5.0, 17.0, 5.0], closed: false },
+            .Line { points: [4.8, 5.0, 5.8, 17.0, 14.2, 17.0, 15.2, 5.0], closed: false },
+            .Line { points: [7.5, 5.0, 7.5, 2.8, 12.5, 2.8, 12.5, 5.0], closed: false },
+            .Line { points: [8.4, 8.3, 8.4, 13.7], closed: false },
+            .Line { points: [11.6, 8.3, 11.6, 13.7], closed: false },
+        ]
+        .Close => [
+            .Line { points: [5.0, 5.0, 15.0, 15.0], closed: false },
+            .Line { points: [15.0, 5.0, 5.0, 15.0], closed: false },
+        ]
+        .Link => [
+            .Arc { x: 6.0, y: 10.0, r: 3.8, from: 0.5, to: 1.5 },
+            .Arc { x: 14.0, y: 10.0, r: 3.8, from: 1.5, to: 2.5 },
+            .Line { points: [6.0, 13.8, 8.2, 13.8], closed: false },
+            .Line { points: [11.8, 6.2, 14.0, 6.2], closed: false },
+            .Line { points: [6.8, 10.0, 13.2, 10.0], closed: false },
+            .Line { points: [6.0, 6.2, 8.2, 6.2], closed: false },
+            .Line { points: [11.8, 13.8, 14.0, 13.8], closed: false },
+        ]
+        .File => [
+            .Line { points: [4.5, 2.5, 11.5, 2.5, 15.5, 6.5, 15.5, 17.5, 4.5, 17.5], closed: true },
+            .Line { points: [11.5, 2.5, 11.5, 6.5, 15.5, 6.5], closed: false },
+        ]
+        .Keyboard => [
+            .Line { points: [2.0, 5.0, 18.0, 5.0, 18.0, 15.0, 2.0, 15.0], closed: true },
+            .Line { points: [5.2, 8.3, 5.3, 8.3], closed: false },
+            .Line { points: [8.4, 8.3, 8.5, 8.3], closed: false },
+            .Line { points: [11.6, 8.3, 11.7, 8.3], closed: false },
+            .Line { points: [14.8, 8.3, 14.9, 8.3], closed: false },
+            .Line { points: [6.5, 11.8, 13.5, 11.8], closed: false },
+        ]
+        .Power => [
+            .Arc { x: 10.0, y: 11.0, r: 6.3, from: -0.3, to: 1.3 },
+            .Line { points: [10.0, 3.0, 10.0, 10.0], closed: false },
+        ]
+        .Clipboard => [
+            .Line { points: [7.5, 4.0, 4.5, 4.0, 4.5, 17.5, 15.5, 17.5, 15.5, 4.0, 12.5, 4.0], closed: false },
+            .Line { points: [7.5, 2.5, 12.5, 2.5, 12.5, 5.5, 7.5, 5.5], closed: true },
+        ]
+    }
+}

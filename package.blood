@@ -1,0 +1,93 @@
+/// Clip50: a small clipboard history for Windows, Linux and Mac that remembers the last 50 things you copied.
+Package {
+    name: "clip50"
+    version: "0.4.0"
+    entry: "clip50.main"
+    windows: Windows { icon: "clip50.ico", product: "Clip50", description: "Clip50 clipboard history" }
+    ffi: Ffi {
+        symbols: [
+            "AddClipboardFormatListener", "AllowSetForegroundWindow", "AppendMenuW", "BeginPaint", "BitBlt",
+            "CloseClipboard", "CopyImage", "CreateCompatibleBitmap", "CreateCompatibleDC", "CreateFontW",
+            "CreateMutexW", "CreatePopupMenu", "CreateSolidBrush", "CreateWindowExW", "DeleteDC",
+            "DeleteObject", "DestroyMenu", "DispatchMessageW", "DragQueryFileW", "DrawTextW",
+            "DwmSetWindowAttribute", "EmptyClipboard", "EndPaint", "FillRect", "FindWindowW",
+            "GdipAddPathArc", "GdipClosePathFigure", "GdipCreateBitmapFromHBITMAP",
+            "GdipCreateBitmapFromScan0", "GdipCreateFromHDC", "GdipCreateHBITMAPFromBitmap", "GdipCreatePath",
+            "GdipCreatePen1", "GdipCreateSolidFill", "GdipDeleteBrush", "GdipDeleteGraphics",
+            "GdipDeletePath", "GdipDeletePen", "GdipDisposeImage", "GdipDrawImageRectI", "GdipDrawPath",
+            "GdipFillPath", "GdipFlush", "GdipGetImageGraphicsContext", "GdipGetImageHeight",
+            "GdipGetImageWidth", "GdipLoadImageFromFile", "GdipResetClip", "GdipSaveImageToFile",
+            "GdipSetClipPath", "GdipSetInterpolationMode", "GdipSetPixelOffsetMode", "GdipSetSmoothingMode",
+            "GdiplusStartup", "GetAsyncKeyState", "GetClipboardData", "GetClipboardSequenceNumber",
+            "GetCursorPos", "GetDpiForWindow", "GetForegroundWindow", "GetKeyNameTextW", "GetKeyState",
+            "GetLastError", "GetMessageW", "GetModuleFileNameW", "GetModuleHandleA", "GetModuleHandleW",
+            "GetMonitorInfoW", "GetProcAddress", "GetTextExtentPoint32W", "GlobalAlloc", "GlobalFree",
+            "GlobalLock", "GlobalSize", "GlobalUnlock", "InvalidateRect", "IsClipboardFormatAvailable",
+            "IsWindow", "LoadCursorW", "LoadIconW", "MapVirtualKeyW", "MessageBoxW", "MonitorFromPoint",
+            "OpenClipboard", "PostMessageW", "RegDeleteKeyValueW", "RegGetValueW", "RegSetKeyValueW",
+            "RegisterClassExW", "RegisterClipboardFormatW", "RegisterHotKey", "RtlMoveMemory", "SelectObject",
+            "SendInput", "SetBkMode", "SetClipboardData", "SetForegroundWindow",
+            "SetProcessDpiAwarenessContext", "SetTextColor", "SetTimer", "SetWindowPos", "Shell_NotifyIconW",
+            "ShowWindow", "Sleep", "TrackPopupMenu", "TranslateMessage", "UnregisterHotKey",
+            // Linux
+            "XChangeProperty", "XCheckTypedWindowEvent", "XConvertSelection", "XCreateColormap",
+            "XCreateFontCursor", "XCreateIC", "XCreateWindow", "XDefaultDepth", "XDefaultRootWindow",
+            "XDefaultScreen", "XDefaultVisual", "XDisplayHeight", "XDisplayWidth", "XFilterEvent",
+            "XFixesQueryExtension", "XFixesSelectSelectionInput", "XFlush", "XFree", "XGetDefault",
+            "XGetSelectionOwner", "XGetWindowProperty", "XGetXCBConnection", "XGrabKeyboard", "XGrabPointer",
+            "XInternAtom", "XKeysymToKeycode", "XMapRaised", "XMatchVisualInfo", "XMoveResizeWindow",
+            "XNextEvent", "XOpenDisplay", "XOpenIM", "XQueryKeymap", "XQueryPointer", "XRRFreeMonitors",
+            "XRRGetMonitors", "XRefreshKeyboardMapping", "XSelectInput", "XSendEvent", "XSetErrorHandler",
+            "XSetICFocus", "XSetLocaleModifiers", "XSetSelectionOwner", "XStoreName", "XSync",
+            "XTestFakeKeyEvent", "XUngrabKey", "XUngrabKeyboard", "XUngrabPointer", "XUnmapWindow",
+            "XkbKeycodeToKeysym", "XkbSetDetectableAutoRepeat", "Xutf8LookupString", "cairo_arc", "cairo_clip",
+            "cairo_close_path", "cairo_create", "cairo_destroy", "cairo_fill", "cairo_image_surface_create",
+            "cairo_image_surface_create_from_png", "cairo_image_surface_get_height",
+            "cairo_image_surface_get_width", "cairo_line_to", "cairo_move_to", "cairo_new_path",
+            "cairo_new_sub_path", "cairo_paint", "cairo_pop_group_to_source", "cairo_push_group",
+            "cairo_restore", "cairo_save", "cairo_scale", "cairo_set_line_cap", "cairo_set_line_join",
+            "cairo_set_line_width", "cairo_set_operator", "cairo_set_source_rgb", "cairo_set_source_surface",
+            "cairo_status", "cairo_stroke", "cairo_surface_destroy", "cairo_surface_status",
+            "cairo_surface_write_to_png", "cairo_translate", "cairo_xlib_surface_create",
+            "clip50_ignore_x_error", "free", "g_free", "g_object_unref", "g_settings_get_string",
+            "g_settings_new", "g_settings_schema_has_key", "g_settings_schema_source_get_default",
+            "g_settings_schema_source_lookup", "g_settings_schema_unref", "memcpy", "pango_cairo_create_layout",
+            "pango_cairo_show_layout", "pango_font_description_free", "pango_font_description_new",
+            "pango_font_description_set_absolute_size", "pango_font_description_set_family",
+            "pango_font_description_set_weight", "pango_layout_get_pixel_size", "pango_layout_set_ellipsize",
+            "pango_layout_set_font_description", "pango_layout_set_single_paragraph_mode",
+            "pango_layout_set_text", "pango_layout_set_width", "setlocale", "strlen", "umask", "usleep",
+            "xcb_grab_key_checked", "xcb_request_check",
+            // Mac
+            "AXIsProcessTrustedWithOptions", "CFRelease", "CGBitmapContextCreate", "CGBitmapContextCreateImage",
+            "CGColorSpaceCreateWithName", "CGContextAddArc", "CGContextAddLineToPoint", "CGContextAddPath",
+            "CGContextBeginPath", "CGContextClip", "CGContextClosePath", "CGContextDrawImage",
+            "CGContextFillPath", "CGContextMoveToPoint", "CGContextRestoreGState", "CGContextSaveGState",
+            "CGContextScaleCTM", "CGContextSetInterpolationQuality", "CGContextSetLineCap",
+            "CGContextSetLineJoin", "CGContextSetLineWidth", "CGContextSetRGBFillColor",
+            "CGContextSetRGBStrokeColor", "CGContextSetTextMatrix", "CGContextSetTextPosition",
+            "CGContextStrokePath", "CGContextTranslateCTM", "CGDisplayBounds", "CGEventCreate",
+            "CGEventCreateKeyboardEvent", "CGEventGetLocation", "CGEventPost", "CGEventSetFlags",
+            "CGEventSourceFlagsState", "CGEventSourceKeyState", "CGGetDisplaysWithPoint",
+            "CGImageDestinationAddImage", "CGImageDestinationCreateWithURL", "CGImageDestinationFinalize",
+            "CGImageGetHeight", "CGImageGetWidth", "CGImageSourceCreateImageAtIndex",
+            "CGImageSourceCreateWithURL", "CGMainDisplayID", "CGPathCreateWithRoundedRect", "CGPathRelease",
+            "CTFontCreateUIFontForLanguage", "CTLineCreateTruncatedLine", "CTLineCreateWithAttributedString",
+            "CTLineDraw", "CTLineGetTypographicBounds", "GetApplicationEventTarget", "InstallEventHandler",
+            "RegisterEventHotKey", "UnregisterEventHotKey", "_NSGetExecutablePath", "class_addMethod",
+            "clip50_mac_hotkey", "clip50_mac_reopen", "clip50_mac_status_click", "objc_allocateClassPair",
+            "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getClass", "objc_msgSend",
+            "objc_registerClassPair", "objc_retain", "sel_registerName",
+        ]
+        macos: Link {
+            frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreGraphics", "CoreText", "ImageIO", "QuartzCore"]
+        }
+        linux: Link {
+            libs: ["X11", "X11-xcb", "xcb", "Xfixes", "Xtst", "Xrandr", "cairo", "pangocairo-1.0", "pango-1.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
+        }
+        windows: Link {
+            libs: ["user32", "gdi32", "shell32", "advapi32", "gdiplus", "dwmapi"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

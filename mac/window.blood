@@ -1,0 +1,349 @@
+/// Clip50's window on the Mac: a panel that takes the keyboard without making Clip50 the active
+/// app, so the app below stays active and can be pasted into.
+namespace clip50
+
+struct Panel {
+    app: u64,
+    panel: u64,
+    view: u64,
+    fonts: [u64; 5],
+    /// The registered shortcut, or 0.
+    hotkey: u64,
+    /// The clipboard's number when it was last looked at.
+    seen: u64,
+    /// Whether the picked item is also pasted, not only copied.
+    paste: bool,
+    mouse: MacPoint,
+    /// The panel has had the keyboard since it opened; macOS can take a moment to give it.
+    ready: bool,
+}
+
+/// Turns the panel's own title bar and buttons off; its round corners and shadow stay.
+priv fn make_panel() -> u64 needs { Objc } {
+    let area: MacRect = MacRect { x: 0.0, y: 0.0, w: WIDTH.to_f64(), h: HEIGHT.to_f64() }
+    // Titled, content over the whole window, and not activating.
+    let style: u64 = 1 | 0x8000 | 0x80
+    let panel: u64 = Objc.send_window(ask(class("NSPanel"), "alloc"), sel("initWithContentRect:styleMask:backing:defer:"), area, style, 2, 0)
+    let _ = ask1(panel, "setTitlebarAppearsTransparent:", 1)
+    let _ = ask1(panel, "setTitleVisibility:", 1)
+    for i in 0..3u64 { let _ = ask1(ask1(panel, "standardWindowButton:", i), "setHidden:", 1) }
+    let _ = ask1(panel, "setMovable:", 0)
+    let _ = ask1(panel, "setHidesOnDeactivate:", 0)
+    let _ = ask1(panel, "setReleasedWhenClosed:", 0)
+    let _ = ask1(panel, "setAcceptsMouseMovedEvents:", 1)
+    // Above other windows, on every desktop, also over full-screen apps.
+    let _ = ask1(panel, "setLevel:", 101)
+    let _ = ask1(panel, "setCollectionBehavior:", 1 | 0x100)
+    panel
+}
+
+/// The icon in the menu bar.
+priv fn make_status_icon(helper: u64) needs { Objc } {
+    let bar: u64 = ask(class("NSStatusBar"), "systemStatusBar")
+    let item: u64 = Objc.retain(Objc.send_real(bar, sel("statusItemWithLength:"), -1.0))
+    let button: u64 = ask(item, "button")
+    let picture: u64 = ask2(class("NSImage"), "imageWithSystemSymbolName:accessibilityDescription:", ns("doc.on.clipboard"), ns("Clip50"))
+    if picture != 0 { let _ = ask1(button, "setImage:", picture) } else { let _ = ask1(button, "setTitle:", ns("Clip50")) }
+    let _ = ask1(button, "setTarget:", helper)
+    let _ = ask1(button, "setAction:", sel("clip50Status:"))
+}
+
+/// An object whose methods macOS calls: one for opening the app again, one for the menu bar icon.
+priv fn make_helper() -> u64 needs { Objc } {
+    let made: u64 = Objc.new_class(class("NSObject"), mac_cstr("Clip50Helper"), 0)
+    let _ = Objc.add_method(made, sel("applicationShouldHandleReopen:hasVisibleWindows:"), Objc.reopen_method(), mac_cstr("c@:@c"))
+    let _ = Objc.add_method(made, sel("clip50Status:"), Objc.status_method(), mac_cstr("c@:@"))
+    Objc.register_class(made)
+    ask(made, "new")
+}
+
+priv fn Panel.take_shortcut(mut k: Panel, s: Shortcut) -> bool needs { Mac } {
+    let .Some(key) = mac_key_of_code(s.key) else { return false }
+    let ref: u64 = 0
+    // The id is a four-letter name and a number.
+    if Mac.register_hotkey(key, hotkey_mods(s.mods), 0x1_434C_3530, Mac.event_target(), 0, mut ref) != 0 { return false }
+    k.hotkey = ref
+    true
+}
+
+priv fn Panel.use_shortcut(mut k: Panel, mut a: App, s: Shortcut) needs { Mac, std.sys.Fs } {
+    let old: Shortcut = a.settings.shortcut
+    if k.hotkey != 0 { let _ = Mac.unregister_hotkey(k.hotkey) }
+    k.hotkey = 0
+    let given: bool = k.take_shortcut(s)
+    if !given { let _ = k.take_shortcut(old) }
+    a.shortcut_answer(s, mac_shortcut_words(s), given)
+}
+
+/// The pointer, counted from the top left of the main screen.
+priv fn pointer() -> MacPoint needs { Mac } {
+    let e: u64 = Mac.mouse_event(0)
+    let p: MacPoint = Mac.event_point(e)
+    Mac.release(e)
+    p
+}
+
+/// Shows the panel beside the mouse pointer, inside that screen.
+priv fn Panel.open(mut k: Panel, mut a: App, page: Page) needs { Objc, Mac, Pen, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let p: MacPoint = pointer()
+    k.mouse = p
+    k.ready = false
+    let screen: u32 = Mac.main_display()
+    let count: u32 = 0
+    let _ = Mac.displays_at(p, 1, mut screen, mut count)
+    let area: MacRect = Mac.display_bounds(screen)
+    let w: f64 = WIDTH.to_f64()
+    let h: f64 = HEIGHT.to_f64()
+    // The menu bar takes the top of the screen.
+    let x: f64 = std.num.max(area.x, std.num.min(p.x, area.x + area.w - w))
+    let y: f64 = std.num.max(area.y + 38.0, std.num.min(p.y, area.y + area.h - h))
+    // Windows are placed from the bottom of the main screen.
+    let bottom: f64 = Mac.display_bounds(Mac.main_display()).h - y - h
+    let _ = Objc.send_rect(k.panel, sel("setFrame:display:"), MacRect { x, y: bottom, w, h }, 0)
+    a.theme = mac_theme()
+    a.starts = mac_starts()
+    a.show(page)
+    k.scale(mut a)
+    k.paint(a)
+    let _ = ask1(k.panel, "makeKeyAndOrderFront:", 0)
+    let _ = ask(k.panel, "orderFrontRegardless")
+    // On another screen the panel only now knows how fine that screen is.
+    if k.scale(mut a) { k.paint(a) }
+}
+
+/// Follows the screen's scaling. True when it changed.
+priv fn Panel.scale(mut k: Panel, mut a: App) -> bool needs { Objc, Mac } {
+    let dpi: i32 = (Objc.real(k.panel, sel("backingScaleFactor")) * 96.0).to_i32()
+    if dpi < 96 || (dpi == a.dpi && k.fonts[0] != 0) { return false }
+    a.dpi = dpi
+    free_mac_fonts(k.fonts)
+    k.fonts = make_mac_fonts(dpi)
+    true
+}
+
+priv fn Panel.hide(k: Panel, mut a: App) needs { Objc } {
+    a.hidden()
+    let _ = ask1(k.panel, "orderOut:", 0)
+}
+
+priv fn Panel.paint(k: Panel, a: App) needs { Objc, Mac, Pen } {
+    let w: i32 = a.px(WIDTH)
+    let h: i32 = a.px(HEIGHT)
+    let main: u64 = mac_bitmap(w, h)
+    if main == 0 { return }
+    Mac.translate(main, 0.0, h.to_f64())
+    Mac.scale(main, 1.0, -1.0)
+    let c: Canvas = Canvas { main, shapes: 0, dpi: a.dpi, fonts: k.fonts }
+    Pen.fill(c, Rect { left: 0, top: 0, right: w, bottom: h }, 0, a.theme.back)
+    a.paint(c)
+    let image: u64 = Mac.bitmap_image(main)
+    let layer: u64 = ask(k.view, "layer")
+    let _ = ask1(layer, "setContents:", image)
+    Mac.release(image)
+    Mac.release(main)
+}
+
+priv fn Panel.paste_item(mut k: Panel, mut a: App, it: Item) needs { Objc, Mac, std.sys.Fs, std.sys.Clock } {
+    if !write_pasteboard(a.dir, it) {
+        a.say("Could not copy this again")
+        return
+    }
+    k.seen = pasteboard_count()
+    a.keep(it)
+    k.hide(mut a)
+    if k.paste { press_mac_paste() }
+}
+
+/// Presses Command+V in the active app. macOS asks once whether Clip50 may do that; until then
+/// the item is only copied.
+priv fn press_mac_paste() needs { Objc, Mac } {
+    if Mac.trusted(one_entry("AXTrustedCheckOptionPrompt", yes_number())) == 0 { return }
+    // Wait for Enter and the modifiers to be let go, so that they do not mix in.
+    for _ in 0..100u64 {
+        if Mac.key_down(1, 36) == 0 && Mac.key_down(1, 76) == 0 && mods_of_mac(Mac.flags_now(1)) == 0 { break }
+        let _ = Mac.sleep_us(10000)
+    }
+    for down in [1u8, 0] {
+        let e: u64 = Mac.key_event(0, 9, down)
+        Mac.event_flags(e, 0x100000)
+        Mac.post_event(0, e)
+        Mac.release(e)
+    }
+}
+
+/// Carries out what the app asked for. Returns `true` when Clip50 should quit.
+priv fn Panel.answer(mut k: Panel, mut a: App, want: Want) -> bool needs { Objc, Mac, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    match want {
+        .Nothing => {}
+        .Hide => k.hide(mut a)
+        .Paste(it) => k.paste_item(mut a, it)
+        .Use(s) => k.use_shortcut(mut a, s)
+        .Startup => {
+            let done: bool = set_mac_starts(!a.starts)
+            a.starts = mac_starts()
+            a.say(if done { "" } else { "Could not change this" })
+        }
+        .Quit => { return true }
+    }
+    false
+}
+
+/// Looks at the clipboard, unless this change was handled before.
+priv fn Panel.capture(mut k: Panel, mut a: App) needs { Objc, Mac, std.sys.Fs, std.sys.Clock } {
+    let now: u64 = pasteboard_count()
+    if now == k.seen { return }
+    k.seen = now
+    let dir: str = a.dir.clone()
+    let item: Option<Item> = match move read_pasteboard() {
+        .Nothing => .None,
+        .Text(text) => .Some(Item.of_text(text)),
+        .Files(paths) => keep_files(dir, paths),
+        .Png(png) => keep_mac_image(dir, png),
+    }
+    if item is .Some(found) { a.keep(found) }
+}
+
+priv fn Panel.on_key(mut k: Panel, mut a: App, e: u64) -> bool needs { Objc, Mac, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let mods: u32 = mods_of_mac(ask(e, "modifierFlags"))
+    let code: u32 = code_of_mac_key((ask(e, "keyCode") & 0xFFFF).to_u32())
+    if a.capturing {
+        if code == 27 {
+            a.stop_capturing()
+            return false
+        }
+        let want: Want = a.captured(Shortcut { mods, key: code })
+        return k.answer(mut a, want)
+    }
+    if code == 8 {
+        // Deleting in a list is Command+Backspace on a Mac, whose small keyboards have no Delete key.
+        if (mods & MOD_WIN) != 0 {
+            let want: Want = a.press(.Delete)
+            return k.answer(mut a, want)
+        }
+        if (mods & MOD_ALT) != 0 { a.erase_all() } else { a.erase() }
+        return false
+    }
+    let key: Key = key_of_code(code)
+    if key != .Other {
+        let want: Want = a.press(key)
+        return k.answer(mut a, want)
+    }
+    if (mods & (MOD_CTRL | MOD_WIN)) != 0 { return false }
+    let text: str = text_of(ask(e, "characters"))
+    if !text.is_empty() && text.byte(0) >= 32 && text.byte(0) != 127 { a.typed(text) }
+    false
+}
+
+/// Handles one event. Returns `true` when Clip50 should quit.
+priv fn Panel.handle(mut k: Panel, mut a: App, e: u64) -> bool needs { Objc, Mac, Pen, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let kind: u64 = ask(e, "type")
+    if kind == 15 {
+        match (ask(e, "subtype") & 0xFFFF).to_u16().to_i16() {
+            EVENT_HOTKEY => {
+                if a.capturing {
+                    // The current shortcut was pressed again, so it stays.
+                    let same: Shortcut = a.settings.shortcut
+                    k.use_shortcut(mut a, same)
+                } else if a.visible {
+                    k.hide(mut a)
+                } else {
+                    k.paste = true
+                    k.open(mut a, .List)
+                }
+            }
+            EVENT_OPEN | EVENT_STATUS => {
+                k.paste = false
+                if a.visible { k.hide(mut a) } else { k.open(mut a, .List) }
+            }
+            _ => { let _ = ask1(k.app, "sendEvent:", e) }
+        }
+        return false
+    }
+    if a.visible && ask(e, "window") == k.panel {
+        // Points from the bottom left become pixels from the top left.
+        let p: MacPoint = Objc.point(e, sel("locationInWindow"))
+        let at: Point = Point {
+            x: (p.x * a.dpi.to_f64() / 96.0).to_i32(),
+            y: ((HEIGHT.to_f64() - p.y) * a.dpi.to_f64() / 96.0).to_i32(),
+        }
+        match kind {
+            10 => { return k.on_key(mut a, e) }
+            11 => { return false }
+            2 => {
+                let want: Want = a.click(at)
+                return k.answer(mut a, want)
+            }
+            5 | 6 => {
+                // Opening under the pointer also sends this, so only a real move changes the row.
+                let now: MacPoint = pointer()
+                if now.x != k.mouse.x || now.y != k.mouse.y {
+                    k.mouse = now
+                    a.hover(at)
+                }
+            }
+            22 => {
+                let turn: f64 = Objc.real(e, sel("scrollingDeltaY"))
+                if turn > 1.0 || turn < -1.0 { a.wheel(turn > 0.0) }
+            }
+            _ => {}
+        }
+    }
+    let _ = ask1(k.app, "sendEvent:", e)
+    false
+}
+
+pub fn run_mac(dir: str, quiet: bool) -> u8 needs { Objc, Mac, Pen, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let start_pool: u64 = Objc.push_pool()
+    let app: u64 = ask(class("NSApplication"), "sharedApplication")
+    // 1 is an app without a Dock icon.
+    let _ = ask1(app, "setActivationPolicy:", 1)
+    let helper: u64 = make_helper()
+    let _ = ask1(app, "setDelegate:", helper)
+    let _ = ask(app, "finishLaunching")
+    make_status_icon(helper)
+    // A key press ('keyb', 5) of a registered shortcut.
+    let _ = Mac.install_handler(Mac.event_target(), Mac.hotkey_handler(), 1, [0x6B657962, 5], 0, 0)
+    let panel: u64 = make_panel()
+    let view: u64 = ask(panel, "contentView")
+    let _ = ask1(view, "setWantsLayer:", 1)
+    let k: Panel = Panel {
+        app, panel, view, fonts: [0, 0, 0, 0, 0], hotkey: 0, seen: pasteboard_count(), paste: false,
+        mouse: MacPoint { x: 0.0, y: 0.0 }, ready: false,
+    }
+    let words: Words = Words {
+        startup: "Start when I sign in",
+        hint: "or click its icon in the menu bar",
+        modifiers: "Add Control, Option or Command to that key",
+        quit: true,
+    }
+    let a: App = App.start(dir, words, mac_theme())
+    a.label = mac_shortcut_words(a.settings.shortcut)
+    follow_moved_app()
+    let first: Shortcut = a.settings.shortcut
+    if !k.take_shortcut(first) {
+        k.open(mut a, .Settings)
+        a.say("${a.label} is used by another program")
+    } else if !quiet {
+        k.open(mut a, .List)
+    }
+    Objc.pop_pool(start_pool)
+    let quit: bool = false
+    while !quit {
+        let pool: u64 = Objc.push_pool()
+        if a.stale && a.visible {
+            a.stale = false
+            k.paint(a)
+        }
+        // macOS does not tell programs about copies, so Clip50 looks four times a second.
+        let until: u64 = Objc.send_real(class("NSDate"), sel("dateWithTimeIntervalSinceNow:"), 0.25)
+        let e: u64 = Objc.send4(app, sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), std.u64.MAX, until, ns("kCFRunLoopDefaultMode"), 1)
+        if e != 0 { quit = k.handle(mut a, e) }
+        k.capture(mut a)
+        // Another window took the keyboard: that is a click outside.
+        let keyboard: bool = yes(ask(panel, "isKeyWindow"))
+        if a.visible && k.ready && !keyboard { k.hide(mut a) }
+        if keyboard { k.ready = true }
+        Objc.pop_pool(pool)
+    }
+    0
+}

@@ -1,0 +1,197 @@
+/// The X11 clipboard. A program that copies something keeps it, and hands it over whenever
+/// another one asks; pieces that are too big for one answer are sent in parts ("INCR").
+namespace clip50
+
+priv const SELECTION_NOTIFY: i32 = 31
+priv const PROPERTY_NOTIFY: i32 = 28
+/// Longer texts are not kept, so one huge copy cannot slow down every later save.
+priv const MAX_TEXT_BYTES: u64 = 2_000_000
+/// The most that is sent in one part.
+priv const PART: u64 = 200_000
+
+/// The open connection to the X server, and Clip50's window.
+@derive(Copy)
+pub struct Screen {
+    pub d: u64, pub root: u64, pub window: u64, pub clipboard: u64,
+    /// Where other programs put what Clip50 asks for. Each copy gets another one, so a slow
+    /// program cannot mix old data into a new copy.
+    pub inbox: u64,
+}
+
+priv fn wait_for(s: Screen, kind: i32, mut e: Vec<u64>, tries: u64) -> bool needs { Xlib, Libc } {
+    for _ in 0..tries {
+        if Xlib.check_event(s.d, s.window, kind, mut e) != 0 { return true }
+        let _ = Libc.sleep_us(2000)
+    }
+    false
+}
+
+/// Asks the program that copied for one format. Empty when it has none, is too slow, or the
+/// result is over the limit.
+priv fn fetch(s: Screen, target: u64, time: u64, most: u64) -> Vec<u8> needs { Xlib, Libc } {
+    let e: Vec<u64> = Vec.filled(24, 0)
+    // Late answers to earlier questions would be mistaken for this one.
+    while Xlib.check_event(s.d, s.window, SELECTION_NOTIFY, mut e) != 0 {}
+    while Xlib.check_event(s.d, s.window, PROPERTY_NOTIFY, mut e) != 0 {}
+    let _ = Xlib.convert_selection(s.d, s.clipboard, target, s.inbox, s.window, time)
+    if !wait_for(s, SELECTION_NOTIFY, mut e, 750) { return [] }
+    // XSelectionEvent: requestor 4, selection 5, target 6, property 7.
+    if e[6] != target || e[7] == 0 { return [] }
+    let first: Property = read_property(s.d, s.window, s.inbox, true, most)
+    if first.kind != atom(s.d, "INCR") { return first.data.clone() }
+    let _ = Xlib.sync(s.d, 0)
+    let out: Vec<u8> = []
+    // A copy over the limit is still taken to its end, but not kept: the sender waits for that.
+    let taken: u64 = 0
+    while taken < most * 10 {
+        // XPropertyEvent: window 4, atom 5, time 6, state 7 (0 means new).
+        if !wait_for(s, PROPERTY_NOTIFY, mut e, 1000) { return [] }
+        if e[5] != s.inbox || low(e[7]) != 0 { continue }
+        let part: Property = read_property(s.d, s.window, s.inbox, true, most)
+        // The first question also left a notice behind, with nothing to read.
+        if part.kind == 0 { continue }
+        if part.data.len() == 0 { return if taken <= most { out } else { [] } }
+        taken += part.data.len()
+        if taken <= most { out.append_cloned(part.data) }
+    }
+    []
+}
+
+/// What was copied.
+pub enum XCopied { Nothing, Text(str), Files(Vec<str>), Png(Vec<u8>) }
+
+/// Files win over text, and text over images, as on Windows. Copies that a password manager
+/// marked as secret are left alone.
+pub fn read_x_clipboard(s: Screen, time: u64) -> XCopied needs { Xlib, Libc } {
+    let offered: Vec<u64> = ids_of(fetch(s, atom(s.d, "TARGETS"), time, 65536))
+    let secret: u64 = atom(s.d, "x-kde-passwordManagerHint")
+    if offered.contains(secret) {
+        if std.text.from_utf8_lossy(fetch(s, secret, time, 1024)).starts_with("secret") { return .Nothing }
+    }
+    for name in ["x-special/gnome-copied-files", "text/uri-list"] {
+        let id: u64 = atom(s.d, name)
+        if offered.contains(id) {
+            let paths: Vec<str> = paths_of_uris(std.text.from_utf8_lossy(fetch(s, id, time, MAX_TEXT_BYTES)))
+            if paths.len() > 0 { return .Files(paths) }
+        }
+    }
+    for name in ["UTF8_STRING", "text/plain;charset=utf-8", "STRING"] {
+        let id: u64 = atom(s.d, name)
+        if offered.contains(id) {
+            let text: str = std.text.from_utf8_lossy(fetch(s, id, time, MAX_TEXT_BYTES))
+            if !text.trim().is_empty() { return .Text(text) }
+        }
+    }
+    let png: u64 = atom(s.d, "image/png")
+    if offered.contains(png) {
+        let data: Vec<u8> = fetch(s, png, time, MAX_IMAGE_BYTES)
+        if data.len() > 0 { return .Png(move data) }
+    }
+    .Nothing
+}
+
+/// One format Clip50 offers after putting an item on the clipboard.
+pub struct Form { pub target: u64, pub data: Vec<u8> }
+
+/// A big answer that another window is taking in parts.
+priv struct Sending { to: u64, property: u64, target: u64, data: Vec<u8>, at: u64 }
+
+/// What Clip50 itself has on the clipboard.
+pub struct Offer { pub forms: Vec<Form>, pub since: u64, sending: Vec<Sending> }
+
+pub fn Offer.none() -> Offer { Offer { forms: [], since: 0, sending: [] } }
+
+pub fn text_forms(d: u64, text: str) -> Vec<Form> needs { Xlib } {
+    let out: Vec<Form> = []
+    for name in ["UTF8_STRING", "text/plain;charset=utf-8", "text/plain", "STRING", "TEXT"] {
+        out.push(Form { target: atom(d, name), data: std.bytes.of_str(text) })
+    }
+    out
+}
+
+pub fn file_forms(d: u64, paths: Vec<str>) -> Vec<Form> needs { Xlib } {
+    let gnome: str = "copy"
+    let list: str = ""
+    for p in paths {
+        let uri: str = uri_of_path(p)
+        gnome.push("\n$uri")
+        list.push("$uri\r\n")
+    }
+    [
+        Form { target: atom(d, "x-special/gnome-copied-files"), data: std.bytes.of_str(gnome) },
+        Form { target: atom(d, "text/uri-list"), data: std.bytes.of_str(list) },
+    ]
+}
+
+pub fn png_forms(d: u64, png: Vec<u8>) -> Vec<Form> needs { Xlib } {
+    [Form { target: atom(d, "image/png"), data: png.clone() }]
+}
+
+/// Takes over the clipboard with these formats.
+pub fn Offer.put(mut o: Offer, s: Screen, forms: Vec<Form>, time: u64) -> bool needs { Xlib } {
+    if forms.len() == 0 { return false }
+    let _ = Xlib.own_selection(s.d, s.clipboard, s.window, time)
+    if Xlib.selection_owner(s.d, s.clipboard) != s.window { return false }
+    o.forms = forms.clone()
+    o.since = time
+    true
+}
+
+/// Answers a program that wants to paste what Clip50 put on the clipboard.
+pub fn Offer.serve(mut o: Offer, s: Screen, e: Vec<u64>) needs { Xlib } {
+    // XSelectionRequestEvent: owner 4, requestor 5, selection 6, target 7, property 8, time 9.
+    let to: u64 = e[5]
+    let target: u64 = e[7]
+    let property: u64 = if e[8] == 0 { target } else { e[8] }
+    let given: bool = false
+    if target == atom(s.d, "TARGETS") {
+        let names: Vec<u64> = [target, atom(s.d, "TIMESTAMP")]
+        for f in o.forms { names.push(f.target) }
+        let _ = Xlib.set_words(s.d, to, property, 4, 32, 0, names, names.len().to_i32())
+        given = true
+    } else if target == atom(s.d, "TIMESTAMP") {
+        let _ = Xlib.set_words(s.d, to, property, 19, 32, 0, [o.since], 1)
+        given = true
+    } else {
+        for f in o.forms {
+            if f.target != target || given { continue }
+            given = true
+            if f.data.len() <= PART {
+                let _ = Xlib.set_bytes(s.d, to, property, target, 8, 0, f.data, f.data.len().to_i32())
+            } else {
+                // The other window deletes the property each time it is ready for the next part.
+                let _ = Xlib.select_input(s.d, to, 0x400000)
+                let _ = Xlib.set_words(s.d, to, property, atom(s.d, "INCR"), 32, 0, [f.data.len()], 1)
+                o.sending.push(Sending { to, property, target, data: f.data.clone(), at: 0 })
+            }
+        }
+    }
+    let answer: Vec<u64> = Vec.filled(24, 0)
+    answer[0] = SELECTION_NOTIFY.to_u64()
+    answer[4] = to
+    answer[5] = e[6]
+    answer[6] = target
+    answer[7] = if given { property } else { 0 }
+    answer[8] = e[9]
+    let _ = Xlib.send_event(s.d, to, 0, 0, answer)
+    let _ = Xlib.flush(s.d)
+}
+
+/// Sends the next part after a window took the last one. An empty part ends it.
+pub fn Offer.send_more(mut o: Offer, s: Screen, window: u64, property: u64) needs { Xlib } {
+    for i in 0..o.sending.len() {
+        if o.sending[i].to != window || o.sending[i].property != property { continue }
+        let target: u64 = o.sending[i].target
+        let from: u64 = o.sending[i].at
+        let end: u64 = std.num.min(from + PART, o.sending[i].data.len())
+        let part: Vec<u8> = o.sending[i].data.view_of()[from..end].to_vec()
+        let _ = Xlib.set_bytes(s.d, window, property, target, 8, 0, part, part.len().to_i32())
+        let _ = Xlib.flush(s.d)
+        o.sending[i].at = end
+        if part.len() == 0 {
+            let _ = Xlib.select_input(s.d, window, 0)
+            let _ = try o.sending.remove(i)
+        }
+        return
+    }
+}

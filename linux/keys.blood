@@ -1,0 +1,82 @@
+/// Keys on Linux. Settings keep the same key numbers as on Windows; this table turns X key
+/// symbols into them and back.
+namespace clip50
+
+priv struct KeyRow { code: u32, sym: u64, name: str }
+
+priv fn key_rows() -> Vec<KeyRow> {
+    [
+        KeyRow { code: 32, sym: 0x20, name: "Space" }, KeyRow { code: 9, sym: 0xFF09, name: "Tab" },
+        KeyRow { code: 13, sym: 0xFF0D, name: "Enter" }, KeyRow { code: 27, sym: 0xFF1B, name: "Esc" },
+        KeyRow { code: 8, sym: 0xFF08, name: "Backspace" }, KeyRow { code: 45, sym: 0xFF63, name: "Insert" },
+        KeyRow { code: 46, sym: 0xFFFF, name: "Delete" }, KeyRow { code: 36, sym: 0xFF50, name: "Home" },
+        KeyRow { code: 35, sym: 0xFF57, name: "End" }, KeyRow { code: 33, sym: 0xFF55, name: "Page Up" },
+        KeyRow { code: 34, sym: 0xFF56, name: "Page Down" }, KeyRow { code: 37, sym: 0xFF51, name: "Left" },
+        KeyRow { code: 38, sym: 0xFF52, name: "Up" }, KeyRow { code: 39, sym: 0xFF53, name: "Right" },
+        KeyRow { code: 40, sym: 0xFF54, name: "Down" }, KeyRow { code: 44, sym: 0xFF61, name: "Print Screen" },
+        KeyRow { code: 19, sym: 0xFF13, name: "Pause" }, KeyRow { code: 186, sym: 0x3B, name: ";" },
+        KeyRow { code: 187, sym: 0x3D, name: "=" }, KeyRow { code: 188, sym: 0x2C, name: "," },
+        KeyRow { code: 189, sym: 0x2D, name: "-" }, KeyRow { code: 190, sym: 0x2E, name: "." },
+        KeyRow { code: 191, sym: 0x2F, name: "/" }, KeyRow { code: 192, sym: 0x60, name: "`" },
+        KeyRow { code: 219, sym: 0x5B, name: "[" }, KeyRow { code: 220, sym: 0x5C, name: "\\" },
+        KeyRow { code: 221, sym: 0x5D, name: "]" }, KeyRow { code: 222, sym: 0x27, name: "'" },
+    ]
+}
+
+/// The key number for an X key symbol, or 0 for a key that cannot be used.
+pub fn code_of_sym(sym: u64) -> u32 {
+    if sym >= 0x61 && sym <= 0x7A { return sym.to_u32() - 32 }
+    if (sym >= 0x41 && sym <= 0x5A) || (sym >= 0x30 && sym <= 0x39) { return sym.to_u32() }
+    if sym >= 0xFFBE && sym <= 0xFFD5 { return (sym - 0xFFBE).to_u32() + 112 }
+    match sym {
+        0xFFE1 | 0xFFE2 => { return 16 }
+        0xFFE3 | 0xFFE4 => { return 17 }
+        0xFFE9 | 0xFFEA | 0xFFE7 | 0xFFE8 | 0xFE03 => { return 18 }
+        0xFFEB | 0xFFEC => { return 91 }
+        0xFF8D => { return 13 }
+        _ => {}
+    }
+    for row in key_rows() { if row.sym == sym { return row.code } }
+    0
+}
+
+pub fn sym_of_code(code: u32) -> u64 {
+    if code >= 65 && code <= 90 { return code.to_u64() + 32 }
+    if code >= 48 && code <= 57 { return code.to_u64() }
+    if code >= 112 && code <= 135 { return (code - 112).to_u64() + 0xFFBE }
+    for row in key_rows() { if row.code == code { return row.sym } }
+    0
+}
+
+/// The shortcut as people read it, such as `Ctrl + Alt + V`.
+pub fn shortcut_words(s: Shortcut) -> str {
+    let name: str = "key ${s.key}"
+    if (s.key >= 65 && s.key <= 90) || (s.key >= 48 && s.key <= 57) {
+        name = std.text.from_utf8_lossy([s.key.to_u8()])
+    } else if s.key >= 112 && s.key <= 135 {
+        name = "F${s.key - 111}"
+    } else {
+        for row in key_rows() { if row.code == s.key { name = row.name.clone() } }
+    }
+    "${s.prefix()}$name"
+}
+
+/// X modifier bits (Shift 1, Ctrl 4, Alt 8, Super 64) from Clip50's own.
+pub fn x_mods(mods: u32) -> u32 {
+    let out: u32 = 0
+    if (mods & MOD_SHIFT) != 0 { out = out | 1 }
+    if (mods & MOD_CTRL) != 0 { out = out | 4 }
+    if (mods & MOD_ALT) != 0 { out = out | 8 }
+    if (mods & MOD_WIN) != 0 { out = out | 64 }
+    out
+}
+
+/// The reverse. Caps Lock and Num Lock are not modifiers here.
+pub fn mods_of_x(state: u32) -> u32 {
+    let out: u32 = 0
+    if (state & 1) != 0 { out = out | MOD_SHIFT }
+    if (state & 4) != 0 { out = out | MOD_CTRL }
+    if (state & 8) != 0 { out = out | MOD_ALT }
+    if (state & 64) != 0 { out = out | MOD_WIN }
+    out
+}

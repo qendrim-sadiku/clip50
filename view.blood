@@ -1,0 +1,266 @@
+/// How the window looks: sizes, buttons and drawing. Each system draws the shapes its own way,
+/// through the `Pen` service.
+namespace clip50
+
+// Sizes at 100% scaling.
+pub const WIDTH: i32 = 400
+pub const HEIGHT: i32 = 532
+priv const HEADER: i32 = 64
+priv const ROW: i32 = 60
+priv const ROWS: u64 = 7
+priv const FOOTER: i32 = 48
+
+@derive(Copy, Eq)
+pub enum Font { Title, Body, Small }
+
+@derive(Copy, Eq)
+pub enum Align { Left, Center }
+
+@derive(Copy, Eq)
+pub enum Symbol { Search, Settings, Back, Delete, Close, Link, File, Keyboard, Power, Clipboard }
+
+/// The colours in use, written 0xRRGGBB.
+@derive(Copy)
+pub struct Theme {
+    pub dark: bool, pub back: u32, pub field: u32, pub picked: u32, pub tile: u32, pub line: u32,
+    pub text: u32, pub dim: u32, pub accent: u32, pub on_accent: u32, pub danger: u32,
+}
+
+pub fn Theme.light(accent: u32) -> Theme {
+    Theme {
+        dark: false, back: 0xF3F3F3, field: 0xFFFFFF, picked: 0xFFFFFF, tile: 0xE6E6E6, line: 0xDADADA,
+        text: 0x1A1A1A, dim: 0x5D5D5D, accent, on_accent: 0xFFFFFF, danger: 0xC42B1C,
+    }
+}
+
+pub fn Theme.night(accent: u32) -> Theme {
+    Theme {
+        dark: true, back: 0x202020, field: 0x2B2B2B, picked: 0x323232, tile: 0x3A3A3A, line: 0x404040,
+        text: 0xFFFFFF, dim: 0xA6A6A6, accent, on_accent: 0x000000, danger: 0xFF99A4,
+    }
+}
+
+/// Where a system draws: its own handles, which only its `Pen` understands.
+@derive(Copy)
+pub struct Canvas { pub main: u64, pub shapes: u64, pub dpi: i32, pub fonts: [u64; 5] }
+
+pub service Pen {
+    /// A filled rectangle with rounded corners. `radius` is at 100% scaling.
+    fn fill(c: Canvas, r: Rect, radius: i32, color: u32) -> ()
+    fn outline(c: Canvas, r: Rect, radius: i32, color: u32) -> ()
+    /// Fills `r` with the middle of an image file, cut to rounded corners.
+    fn photo(c: Canvas, path: str, r: Rect, radius: i32, line: u32) -> ()
+    fn text(c: Canvas, words: str, r: Rect, font: Font, color: u32, how: Align) -> ()
+    fn icon(c: Canvas, symbol: Symbol, r: Rect, big: bool, color: u32) -> ()
+    fn width(c: Canvas, words: str, font: Font) -> i32
+}
+
+pub fn App.px(a: App, n: i32) -> i32 { n * a.dpi / 96 }
+
+pub fn App.rect(a: App, x: i32, y: i32, w: i32, h: i32) -> Rect {
+    Rect { left: a.px(x), top: a.px(y), right: a.px(x + w), bottom: a.px(y + h) }
+}
+
+priv fn App.search_box(a: App) -> Rect { a.rect(12, 12, WIDTH - 24, 40) }
+priv fn App.empty_button(a: App) -> Rect { a.rect(WIDTH - 48, 16, 32, 32) }
+priv fn App.gear_button(a: App) -> Rect { a.rect(WIDTH - 48, HEIGHT - 42, 36, 36) }
+priv fn App.back_button(a: App) -> Rect { a.rect(12, 14, 36, 36) }
+priv fn App.change_button(a: App) -> Rect { a.rect(292, 100, 84, 32) }
+priv fn App.startup_card(a: App) -> Rect { a.rect(12, 188, WIDTH - 24, 64) }
+priv fn App.clear_button(a: App) -> Rect { a.rect(292, 276, 84, 32) }
+priv fn App.quit_button(a: App) -> Rect { a.rect(292, 348, 84, 32) }
+priv fn App.row_card(a: App, shown: u64) -> Rect { a.rect(12, HEADER + shown.to_i32() * ROW, WIDTH - 24, ROW - 4) }
+priv fn App.remove_button(a: App, shown: u64) -> Rect { a.rect(WIDTH - 56, HEADER + shown.to_i32() * ROW + 12, 32, 32) }
+
+/// What is under a point of the window.
+pub fn App.zone_at(a: App, p: Point) -> Zone {
+    if a.page == .Settings {
+        if a.back_button().holds(p) { return .Back }
+        if a.change_button().holds(p) { return .Change }
+        if a.startup_card().holds(p) { return .Startup }
+        if a.clear_button().holds(p) { return .Clear }
+        if a.words.quit && a.quit_button().holds(p) { return .Quit }
+        return .Nothing
+    }
+    if a.gear_button().holds(p) { return .Gear }
+    if !a.query.is_empty() && a.empty_button().holds(p) { return .Empty }
+    if a.row_at(p) is .Some(i) {
+        if a.remove_button(i - a.top).holds(p) { return .Remove }
+        return .Row
+    }
+    .Nothing
+}
+
+pub fn App.row_at(a: App, p: Point) -> Option<u64> {
+    if a.page != .List { return .None }
+    for i in 0..ROWS {
+        if a.top + i < a.hits.len() && a.row_card(i).holds(p) { return .Some(a.top + i) }
+    }
+    .None
+}
+
+/// Shrinks `size` to fit a box, keeping its shape.
+pub fn fit(size: Point, box_w: i32, box_h: i32) -> Point {
+    if size.x <= 0 || size.y <= 0 { return Point { x: 1, y: 1 } }
+    let w: i64 = size.x.to_i64()
+    let h: i64 = size.y.to_i64()
+    if size.x <= box_w && size.y <= box_h { return size }
+    let by_w: i64 = h * box_w.to_i64() / w
+    if by_w <= box_h.to_i64() { return Point { x: box_w, y: std.num.max(by_w, 1).to_i32() } }
+    Point { x: std.num.max(w * box_h.to_i64() / h, 1).to_i32(), y: box_h }
+}
+
+/// Sizes an image so that it covers the whole box, keeping its shape.
+pub fn cover(size: Point, box_w: i32, box_h: i32) -> Point {
+    if size.x <= 0 || size.y <= 0 { return Point { x: box_w, y: box_h } }
+    let by_w: i32 = (size.y.to_i64() * box_w.to_i64() / size.x.to_i64()).to_i32()
+    if by_w >= box_h { return Point { x: box_w, y: by_w } }
+    Point { x: (size.x.to_i64() * box_h.to_i64() / size.y.to_i64()).to_i32(), y: box_h }
+}
+
+// Drawing
+
+priv fn App.paint_row(a: App, c: Canvas, shown: u64) needs { Pen } {
+    let t: Theme = a.theme
+    let i: u64 = a.top + shown
+    let it: Item = a.history.items[a.hits[i]].clone()
+    let y: i32 = HEADER + shown.to_i32() * ROW
+    let picked: bool = i == a.picked
+    if picked {
+        Pen.fill(c, a.row_card(shown), 6, t.picked)
+        if !t.dark { Pen.outline(c, a.row_card(shown), 6, t.line) }
+        Pen.fill(c, a.rect(12, y + 18, 3, 20), 1, t.accent)
+    }
+    let tile: Rect = a.rect(24, y + 8, 40, 40)
+    if it.kind == .Image {
+        Pen.photo(c, "${item_dir(a.dir, it.folder)}/thumb.png", tile, 5, t.line)
+    } else {
+        Pen.fill(c, tile, 5, t.tile)
+        if it.kind == .Files || it.is_link() {
+            Pen.icon(c, if it.is_link() { .Link } else { .File }, tile, true, t.accent)
+        } else {
+            // Three short lines stand for text.
+            Pen.fill(c, a.rect(35, y + 21, 18, 2), 1, t.dim)
+            Pen.fill(c, a.rect(35, y + 27, 18, 2), 1, t.dim)
+            Pen.fill(c, a.rect(35, y + 33, 11, 2), 1, t.dim)
+        }
+    }
+    let right: i32 = if picked { 62 } else { 24 }
+    Pen.text(c, it.label(), a.rect(76, y + 8, WIDTH - 76 - right, 21), .Body, t.text, .Left)
+    Pen.text(c, it.detail(a.now), a.rect(76, y + 29, WIDTH - 76 - right, 18), .Small, t.dim, .Left)
+    if picked {
+        let hot: bool = a.hot == .Remove
+        if hot { Pen.fill(c, a.remove_button(shown), 5, t.tile) }
+        Pen.icon(c, .Delete, a.remove_button(shown), false, if hot { t.danger } else { t.dim })
+    }
+}
+
+priv fn App.paint_list(a: App, c: Canvas) needs { Pen } {
+    let t: Theme = a.theme
+    Pen.fill(c, a.search_box(), 6, t.field)
+    Pen.outline(c, a.search_box(), 6, t.line)
+    Pen.icon(c, .Search, a.rect(20, 12, 28, 40), false, t.dim)
+    let words: Rect = a.rect(54, 12, WIDTH - 108, 40)
+    let caret: i32 = words.left
+    if a.query.is_empty() {
+        Pen.text(c, "Search", Rect { left: words.left + a.px(3), ..words }, .Body, t.dim, .Left)
+    } else {
+        Pen.text(c, a.query, words, .Body, t.text, .Left)
+        caret = std.num.min(words.left + Pen.width(c, a.query, .Body) + a.px(1), words.right)
+        if a.hot == .Empty { Pen.fill(c, a.empty_button(), 5, t.tile) }
+        Pen.icon(c, .Close, a.empty_button(), false, t.dim)
+    }
+    Pen.fill(c, Rect { left: caret, top: a.px(23), right: caret + std.num.max(a.px(1), 1), bottom: a.px(41) }, 0, t.accent)
+    for i in 0..ROWS {
+        if a.top + i < a.hits.len() { a.paint_row(c, i) }
+    }
+    if a.hits.len() == 0 {
+        let none: bool = a.history.items.len() == 0
+        Pen.fill(c, a.rect(WIDTH / 2 - 32, 170, 64, 64), 16, t.field)
+        Pen.icon(c, if none { .Clipboard } else { .Search }, a.rect(WIDTH / 2 - 32, 170, 64, 64), true, t.accent)
+        Pen.text(c, if none { "Nothing copied yet" } else { "No matches" }, a.rect(24, 250, WIDTH - 48, 24), .Body, t.text, .Center)
+        let hint: str = if none { "Copy a text, image or small file and it shows up here" } else { "Try another word" }
+        Pen.text(c, hint, a.rect(24, 274, WIDTH - 48, 20), .Small, t.dim, .Center)
+    }
+    if a.hits.len() > ROWS {
+        let track: i32 = ROWS.to_i32() * ROW - 4
+        let bar: i32 = std.num.max(track * ROWS.to_i32() / a.hits.len().to_i32(), 24)
+        let y: i32 = HEADER + (track - bar) * a.top.to_i32() / (a.hits.len() - ROWS).to_i32()
+        Pen.fill(c, a.rect(WIDTH - 7, y, 3, bar), 1, t.line)
+    }
+    Pen.fill(c, a.rect(0, HEIGHT - FOOTER, WIDTH, 1), 0, t.field)
+    let left: str = if a.note.is_empty() { "${a.history.items.len()} of $MAX_ITEMS" } else { a.note.clone() }
+    Pen.text(c, left, a.rect(24, HEIGHT - FOOTER, 200, FOOTER), .Small, if a.note.is_empty() { t.dim } else { t.danger }, .Left)
+    if a.hot == .Gear { Pen.fill(c, a.gear_button(), 5, t.picked) }
+    Pen.icon(c, .Settings, a.gear_button(), false, t.text)
+}
+
+priv fn App.paint_card(a: App, c: Canvas, y: i32, h: i32, symbol: Symbol, title: str) needs { Pen } {
+    let t: Theme = a.theme
+    let r: Rect = a.rect(12, y, WIDTH - 24, h)
+    Pen.fill(c, r, 6, t.field)
+    if !t.dark { Pen.outline(c, r, 6, t.line) }
+    Pen.icon(c, symbol, a.rect(20, y, 36, 64), true, t.text)
+    Pen.text(c, title, a.rect(66, y + 12, 210, 21), .Body, t.text, .Left)
+}
+
+priv fn App.paint_button(a: App, c: Canvas, r: Rect, words: str, zone: Zone, color: u32) needs { Pen } {
+    Pen.fill(c, r, 5, if a.hot == zone { a.theme.line } else { a.theme.tile })
+    Pen.text(c, words, r, .Body, color, .Center)
+}
+
+/// The shortcut as a row of little keys.
+priv fn App.paint_keys(a: App, c: Canvas, x: i32, y: i32) needs { Pen } {
+    let t: Theme = a.theme
+    let left: i32 = a.px(x)
+    for name in a.label.split(" + ") {
+        let w: i32 = std.num.max(Pen.width(c, name, .Small) + a.px(14), a.px(24))
+        let key: Rect = Rect { left, top: a.px(y), right: left + w, bottom: a.px(y + 22) }
+        Pen.fill(c, key, 4, t.tile)
+        Pen.outline(c, key, 4, t.line)
+        Pen.text(c, name, key, .Small, t.text, .Center)
+        left += w + a.px(4)
+    }
+}
+
+priv fn App.paint_settings(a: App, c: Canvas) needs { Pen } {
+    let t: Theme = a.theme
+    if a.hot == .Back { Pen.fill(c, a.back_button(), 5, t.picked) }
+    Pen.icon(c, .Back, a.back_button(), false, t.text)
+    Pen.text(c, "Settings", a.rect(58, 10, 250, 44), .Title, t.text, .Left)
+
+    a.paint_card(c, 72, 108, .Keyboard, "Open Clip50 with")
+    if a.capturing {
+        Pen.outline(c, a.rect(12, 72, WIDTH - 24, 108), 6, t.accent)
+        Pen.text(c, "Press the new keys now", a.rect(66, 108, 220, 22), .Small, t.accent, .Left)
+    } else {
+        a.paint_keys(c, 66, 109)
+    }
+    a.paint_button(c, a.change_button(), if a.capturing { "Cancel" } else { "Change" }, .Change, t.text)
+    let hint: str = if a.note.is_empty() { a.words.hint.clone() } else { a.note.clone() }
+    Pen.text(c, hint, a.rect(66, 146, WIDTH - 96, 20), .Small, if a.note.is_empty() { t.dim } else { t.danger }, .Left)
+
+    a.paint_card(c, 188, 64, .Power, a.words.startup)
+    if a.hot == .Startup { Pen.outline(c, a.startup_card(), 6, t.line) }
+    let on: bool = a.starts
+    Pen.text(c, if on { "On" } else { "Off" }, a.rect(66, 221, 200, 18), .Small, t.dim, .Left)
+    let knob: Rect = if on { a.rect(358, 214, 12, 12) } else { a.rect(340, 214, 12, 12) }
+    if on { Pen.fill(c, a.rect(336, 210, 40, 20), 10, t.accent) } else { Pen.outline(c, a.rect(336, 210, 40, 20), 10, t.dim) }
+    Pen.fill(c, knob, 6, if on { t.on_accent } else { t.dim })
+
+    a.paint_card(c, 260, 64, .Delete, "Clear history")
+    let what: str = if a.sure { "This cannot be undone" } else { "${a.history.items.len()} of $MAX_ITEMS saved on this PC" }
+    Pen.text(c, what, a.rect(66, 293, 220, 18), .Small, if a.sure { t.danger } else { t.dim }, .Left)
+    a.paint_button(c, a.clear_button(), if a.sure { "Delete all" } else { "Clear" }, .Clear, if a.sure { t.danger } else { t.text })
+
+    if a.words.quit {
+        a.paint_card(c, 332, 64, .Close, "Quit Clip50")
+        Pen.text(c, "New copies are not saved then", a.rect(66, 365, 220, 18), .Small, t.dim, .Left)
+        a.paint_button(c, a.quit_button(), "Quit", .Quit, t.text)
+    }
+}
+
+/// Draws the whole window. The system part has already filled the background.
+pub fn App.paint(a: App, c: Canvas) needs { Pen } {
+    if a.page == .List { a.paint_list(c) } else { a.paint_settings(c) }
+}

@@ -1,0 +1,289 @@
+/// What Clip50 does with keys, clicks and copies. This part is the same on every system: the
+/// system's own part feeds it events and carries out what it answers with a `Want`.
+namespace clip50
+
+/// Keeps the window closed at the start. Only the system passes it, at sign-in.
+pub const QUIET_FLAG: str = "--hidden"
+
+@repr(C) @derive(Copy)
+pub struct Point { pub x: i32, pub y: i32 }
+
+@repr(C) @derive(Copy)
+pub struct Rect { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
+
+pub fn Rect.holds(r: Rect, p: Point) -> bool {
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+@derive(Copy, Eq)
+pub enum Page { List, Settings }
+
+/// Everything that can be clicked.
+@derive(Copy, Eq)
+pub enum Zone { Nothing, Row, Remove, Empty, Gear, Back, Change, Startup, Clear, Quit }
+
+/// The keys that do something in the list.
+@derive(Copy, Eq)
+pub enum Key { Other, Escape, Enter, Up, Down, PageUp, PageDown, Home, End, Delete }
+
+/// What the system part must do next.
+pub enum Want { Nothing, Hide, Paste(Item), Use(Shortcut), Startup, Quit }
+
+/// Words that differ between systems.
+pub struct Words {
+    /// Title of the switch that starts Clip50 at sign-in.
+    pub startup: str,
+    /// Another way to open the list, shown under the shortcut.
+    pub hint: str,
+    /// Shown when a chosen shortcut has no such key.
+    pub modifiers: str,
+    /// Whether the settings page needs its own way to quit.
+    pub quit: bool,
+}
+
+pub struct App {
+    pub dir: str,
+    pub history: History,
+    pub settings: Settings,
+    pub words: Words,
+    pub page: Page,
+    pub visible: bool,
+    pub query: str,
+    pub hits: Vec<u64>,
+    pub picked: u64,
+    pub top: u64,
+    pub capturing: bool,
+    pub note: str,
+    pub dpi: i32,
+    pub theme: Theme,
+    /// The shortcut as the user reads it.
+    pub label: str,
+    /// Whether Clip50 starts at sign-in.
+    pub starts: bool,
+    /// The button under the pointer.
+    pub hot: Zone,
+    /// Clear history was clicked once and waits for the second click.
+    pub sure: bool,
+    /// Time the list was opened, for "5 min ago".
+    pub now: i64,
+    /// Something changed since the window was last drawn.
+    pub stale: bool,
+}
+
+pub fn App.start(dir: str, words: Words, theme: Theme) -> App needs { std.sys.Fs } {
+    App {
+        dir: dir.clone(), history: load_history(dir), settings: load_settings(dir), words: words.clone(),
+        page: .List, visible: false, query: "", hits: [], picked: 0, top: 0, capturing: false, note: "",
+        dpi: 96, theme, label: "", starts: false, hot: .Nothing, sure: false, now: 0, stale: false,
+    }
+}
+
+/// Milliseconds since 1970.
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Starts a page from scratch; the system part then shows the window.
+pub fn App.show(mut a: App, page: Page) needs { std.sys.Clock } {
+    a.now = wall_ms()
+    a.query = ""
+    a.picked = 0
+    a.top = 0
+    a.visible = true
+    a.show_page(page)
+}
+
+pub fn App.hidden(mut a: App) {
+    a.visible = false
+    a.capturing = false
+}
+
+priv fn App.show_page(mut a: App, page: Page) {
+    a.page = page
+    a.capturing = false
+    a.sure = false
+    a.note = ""
+    a.hot = .Nothing
+    a.refresh()
+}
+
+/// Runs the search again and keeps the picked row inside the results and on screen.
+priv fn App.refresh(mut a: App) {
+    a.hits = a.history.search(a.query)
+    if a.picked >= a.hits.len() { a.picked = if a.hits.len() == 0 { 0 } else { a.hits.len() - 1 } }
+    a.scroll_to_picked()
+    a.stale = true
+}
+
+priv fn App.scroll_to_picked(mut a: App) {
+    if a.picked < a.top { a.top = a.picked }
+    if a.picked >= a.top + ROWS { a.top = a.picked - ROWS + 1 }
+}
+
+/// Stores a new copy, or moves a known one to the top.
+pub fn App.keep(mut a: App, item: Item) needs { std.sys.Fs, std.sys.Clock } {
+    let it: Item = Item { at: wall_ms(), ..item.clone() }
+    if a.history.add(it) {
+        a.now = wall_ms()
+        let _ = a.save()
+        a.refresh()
+    }
+}
+
+/// Saves the history, then drops the contents of items that just left it.
+priv fn App.save(a: App) -> bool needs { std.sys.Fs } {
+    let done: bool = save_history(a.dir, a.history)
+    if done { sweep(a.dir, a.history) }
+    done
+}
+
+pub fn App.say(mut a: App, note: str) {
+    a.note = note.clone()
+    a.stale = true
+}
+
+priv fn App.paste_picked(a: App) -> Want {
+    if a.picked >= a.hits.len() { return .Nothing }
+    .Paste(a.history.items[a.hits[a.picked]].clone())
+}
+
+priv fn App.remove_picked(mut a: App) needs { std.sys.Fs } {
+    if a.picked >= a.hits.len() { return }
+    a.history.remove(a.hits[a.picked])
+    let _ = a.save()
+    a.refresh()
+}
+
+/// The first click asks, the second one deletes.
+priv fn App.clear_all(mut a: App) needs { std.sys.Fs } {
+    if a.sure {
+        a.history = History.empty()
+        a.note = if a.save() { "" } else { "Could not save the cleared history" }
+    }
+    a.sure = !a.sure && a.history.items.len() > 0
+    a.refresh()
+}
+
+/// Takes the keys pressed while the settings page waits for a new shortcut.
+pub fn App.captured(mut a: App, s: Shortcut) -> Want {
+    if is_modifier_key(s.key) { return .Nothing }
+    if s.is_usable() { return .Use(s) }
+    let hint: str = a.words.modifiers.clone()
+    a.say(hint)
+    .Nothing
+}
+
+pub fn App.stop_capturing(mut a: App) {
+    a.capturing = false
+    a.stale = true
+}
+
+/// Reports whether the system gave Clip50 the shortcut it asked for.
+pub fn App.shortcut_answer(mut a: App, s: Shortcut, label: str, given: bool) needs { std.sys.Fs } {
+    a.stop_capturing()
+    if !given {
+        a.note = "$label is used by another program"
+        return
+    }
+    a.settings.shortcut = s
+    a.label = label.clone()
+    a.note = if save_settings(a.dir, a.settings) { "" } else { "Works now, but could not be saved" }
+}
+
+pub fn App.press(mut a: App, key: Key) -> Want needs { std.sys.Fs } {
+    if key == .Escape {
+        if a.page == .List { return .Hide }
+        a.show_page(.List)
+        return .Nothing
+    }
+    if a.page == .Settings { return .Nothing }
+    let last: u64 = if a.hits.len() == 0 { 0 } else { a.hits.len() - 1 }
+    match key {
+        .Up => { if a.picked > 0 { a.picked -= 1 } }
+        .Down => { if a.picked < last { a.picked += 1 } }
+        .PageUp => { a.picked = if a.picked > ROWS { a.picked - ROWS } else { 0 } }
+        .PageDown => { a.picked = std.num.min(a.picked + ROWS, last) }
+        .Home => { a.picked = 0 }
+        .End => { a.picked = last }
+        .Delete => { a.remove_picked() }
+        .Enter => { return a.paste_picked() }
+        .Other | .Escape => {}
+    }
+    a.scroll_to_picked()
+    a.stale = true
+    .Nothing
+}
+
+/// Typed characters go into the search box.
+pub fn App.typed(mut a: App, text: str) {
+    if a.page != .List || a.capturing || text.is_empty() { return }
+    a.query.push(text)
+    a.search_changed()
+}
+
+/// Backspace.
+pub fn App.erase(mut a: App) {
+    if a.page != .List || a.capturing || a.query.is_empty() { return }
+    let end: u64 = a.query.floor_char_boundary(a.query.len() - 1)
+    a.query = a.query[0..end].clone()
+    a.search_changed()
+}
+
+pub fn App.erase_all(mut a: App) {
+    if a.page != .List || a.capturing { return }
+    a.query = ""
+    a.search_changed()
+}
+
+priv fn App.search_changed(mut a: App) {
+    a.picked = 0
+    a.top = 0
+    a.refresh()
+}
+
+pub fn App.click(mut a: App, p: Point) -> Want needs { std.sys.Fs } {
+    let zone: Zone = a.zone_at(p)
+    if zone != .Clear { a.sure = false }
+    if zone != .Change { a.capturing = false }
+    a.stale = true
+    match zone {
+        .Gear => a.show_page(.Settings)
+        .Back => a.show_page(.List)
+        .Empty => a.erase_all()
+        .Row => {
+            a.pick_at(p)
+            return a.paste_picked()
+        }
+        .Remove => {
+            a.pick_at(p)
+            a.remove_picked()
+        }
+        .Change => {
+            a.capturing = !a.capturing
+            a.note = ""
+        }
+        .Startup => { return .Startup }
+        .Clear => a.clear_all()
+        .Quit => { return .Quit }
+        .Nothing => {}
+    }
+    .Nothing
+}
+
+priv fn App.pick_at(mut a: App, p: Point) { if a.row_at(p) is .Some(i) { a.picked = i } }
+
+pub fn App.hover(mut a: App, p: Point) {
+    let zone: Zone = a.zone_at(p)
+    let before: u64 = a.picked
+    a.pick_at(p)
+    if zone != a.hot || a.picked != before {
+        a.hot = zone
+        a.stale = true
+    }
+}
+
+pub fn App.wheel(mut a: App, up: bool) {
+    let most: u64 = if a.hits.len() > ROWS { a.hits.len() - ROWS } else { 0 }
+    a.top = if up { if a.top > 3 { a.top - 3 } else { 0 } } else { std.num.min(a.top + 3, most) }
+    // Enter must never paste a row that scrolled out of sight.
+    a.picked = std.num.max(a.top, std.num.min(a.picked, a.top + ROWS - 1))
+    a.stale = true
+}

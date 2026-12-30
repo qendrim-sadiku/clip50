@@ -1,0 +1,147 @@
+/// The clipboard history: newest first, no repeats, never more than `MAX_ITEMS`.
+namespace clip50
+
+pub const MAX_ITEMS: u64 = 50
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Text, Image, Files }
+
+/// One copy. Images and files also have a folder of their own under `data`, named after their
+/// content, so copying the same thing twice gives the same item.
+@derive(std.Json)
+pub struct Item {
+    pub kind: Kind,
+    /// The copied text, the size of an image, or the file names, one per line.
+    pub text: str,
+    pub folder: str,
+    /// Bytes of an image or of all files together.
+    pub size: u64 = 0,
+    /// When it was last copied, in milliseconds since 1970. 0 when unknown.
+    pub at: i64 = 0,
+}
+
+/// Whether both are the same copy, whenever they were made.
+pub fn Item.same(it: Item, other: Item) -> bool {
+    it.kind == other.kind && it.text == other.text && it.folder == other.folder
+}
+
+pub fn Item.is_link(it: Item) -> bool {
+    let t: str = it.text.trim()
+    it.kind == .Text && (t.starts_with("https://") || t.starts_with("http://")) && !t.contains(" ") && !t.contains("\n")
+}
+
+pub fn Item.of_text(text: str) -> Item { Item { kind: .Text, text: text.clone(), folder: "" } }
+
+/// The first line the list shows for this item.
+pub fn Item.label(it: Item) -> str {
+    if it.kind == .Image { return "Image" }
+    if it.kind == .Files { return preview(it.text.replace("\n", ", ")) }
+    preview(it.text)
+}
+
+/// The second, smaller line: what it is and when it was copied.
+pub fn Item.detail(it: Item, now: i64) -> str {
+    let what: str = match it.kind {
+        .Image => "${it.text.replace("Image ", "").replace("x", "×")}  ·  ${size_label(it.size)}",
+        .Files => {
+            let n: u64 = it.text.split("\n").len()
+            if n == 1 { "File  ·  ${size_label(it.size)}" } else { "$n files  ·  ${size_label(it.size)}" }
+        }
+        .Text => {
+            let n: u64 = it.text.trim().split("\n").len()
+            if it.is_link() { "Link" } else if n > 1 { "Text  ·  $n lines" } else { "Text" }
+        }
+    }
+    let when: str = age_label(it.at, now)
+    if when.is_empty() { what } else { "$what  ·  $when" }
+}
+
+pub fn size_label(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    if bytes < 1_048_576 { return "${(bytes + 512) / 1024} KB" }
+    let tenths: u64 = (bytes * 10 + 524_288) / 1_048_576
+    "${tenths / 10}.${tenths % 10} MB"
+}
+
+pub fn age_label(at: i64, now: i64) -> str {
+    if at <= 0 { return "" }
+    let minutes: i64 = (now - at) / 60_000
+    if minutes < 1 { return "Just now" }
+    if minutes < 60 { return "$minutes min ago" }
+    let hours: i64 = minutes / 60
+    if hours < 24 { return "$hours h ago" }
+    if hours < 48 { "Yesterday" } else { "${hours / 24} days ago" }
+}
+
+@derive(std.Json)
+pub struct History { pub items: Vec<Item> }
+
+pub fn History.empty() -> History { History { items: [] } }
+
+/// Puts `item` at the top. One that is already in the list moves up instead of repeating.
+/// Returns whether anything changed.
+pub fn History.add(mut h: History, item: Item) -> bool {
+    if item.text.trim().is_empty() { return false }
+    if h.items.len() > 0 && h.items[0].same(item) && h.items[0].at == item.at { return false }
+    let next: Vec<Item> = [item.clone()]
+    for old in h.items {
+        if next.len() >= MAX_ITEMS { break }
+        if !old.same(item) { next.push(old.clone()) }
+    }
+    h.items = move next
+    true
+}
+
+pub fn History.remove(mut h: History, index: u64) {
+    let next: Vec<Item> = []
+    for i in 0..h.items.len() {
+        if i != index { next.push(h.items[i].clone()) }
+    }
+    h.items = move next
+}
+
+/// Lower case for searching, including the accented Latin letters (`Ë`, `Ç`, `Ö`...).
+pub fn fold_case(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    let after_c3: bool = false
+    for i in 0..text.len() {
+        let b: u8 = text.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else if after_c3 && b >= 0x80 && b <= 0x9E && b != 0x97 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+        after_c3 = b == 0xC3
+    }
+    out.to_str() ?? text.clone()
+}
+
+/// Positions in the history whose text contains `query`, newest first.
+pub fn History.search(h: History, query: str) -> Vec<u64> {
+    let want: str = fold_case(query)
+    let hits: Vec<u64> = []
+    for i in 0..h.items.len() {
+        if want.is_empty() || fold_case(h.items[i].label()).contains(want) || fold_case(h.items[i].text).contains(want) { hits.push(i) }
+    }
+    hits
+}
+
+/// One line for the list: line breaks and runs of spaces become one space, long texts are cut.
+pub fn preview(text: str) -> str {
+    let end: u64 = text.floor_char_boundary(std.num.min(text.len(), 400))
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(end)
+    let gap: bool = false
+    for i in 0..end {
+        let b: u8 = text.byte(i)
+        if b <= 32 {
+            gap = true
+        } else {
+            if gap && out.len() > 0 { out.push_byte(32) }
+            gap = false
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}

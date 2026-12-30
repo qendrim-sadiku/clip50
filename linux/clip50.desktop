@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Clip50
+Comment=Remembers the last 50 things you copied
+Exec=clip50
+Icon=clip50
+Terminal=false
+Categories=Utility;
+Keywords=clipboard;copy;paste;history;

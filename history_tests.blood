@@ -1,0 +1,152 @@
+namespace clip50
+
+test "keeps only the 50 newest" {
+    let h = History.empty()
+    for i in 0..60u64 { assert h.add(Item.of_text("item $i")) }
+    assert h.items.len() == 50
+    assert h.items[0].text == "item 59"
+    assert h.items[49].text == "item 10"
+}
+
+test "copying an old text again moves it to the top" {
+    let h = History.empty()
+    let _ = h.add(Item.of_text("a"))
+    let _ = h.add(Item.of_text("b"))
+    let _ = h.add(Item.of_text("a"))
+    assert h.items.len() == 2
+    assert h.items[0].text == "a"
+    assert !h.add(Item.of_text("a"))
+    assert !h.add(Item.of_text("  \n "))
+}
+
+test "removes one item" {
+    let h = History.empty()
+    for t in ["a", "b", "c"] { let _ = h.add(Item.of_text(t)) }
+    h.remove(1)
+    assert h.items.len() == 2
+    assert h.items[0].text == "c" && h.items[1].text == "a"
+}
+
+test "search ignores case" {
+    let h = History.empty()
+    for t in ["Përshëndetje", "ÇELËSI", "hello"] { let _ = h.add(Item.of_text(t)) }
+    assert h.search("çelësi").len() == 1
+    assert h.search("PËR").len() == 1
+    assert h.search("").len() == 3
+    assert h.search("nothing").len() == 0
+}
+
+test "preview is one line" {
+    assert preview("  one\r\n\ttwo   three ") == "one two three"
+    let long: str = ""
+    for _ in 0..500u64 { long.push("ë") }
+    assert preview(long).len() == 400
+}
+
+test "shortcuts need a real key" {
+    assert Shortcut.standard().is_usable()
+    assert Shortcut { mods: 0, key: 120 }.is_usable()
+    assert !Shortcut { mods: 0, key: 86 }.is_usable()
+    assert !Shortcut { mods: MOD_SHIFT, key: 86 }.is_usable()
+    assert !Shortcut { mods: MOD_CTRL, key: 17 }.is_usable()
+}
+
+test "history and settings survive a restart" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        let h = History.empty()
+        let _ = h.add(Item.of_text("line one\nline \"two\" ë 😀"))
+        assert save_history("d", h)
+        assert load_history("d").items[0].same(h.items[0])
+        let s = Settings { shortcut: Shortcut { mods: MOD_WIN, key: 90 } }
+        assert save_settings("d", s)
+        assert load_settings("d").shortcut == s.shortcut
+    }
+}
+
+test "a damaged history is set aside" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.write_text("d/history.json", "{oops")?
+        assert load_history("d").items.len() == 0
+        assert std.sys.Fs.read_text("d/history.json.bad")? == "{oops"
+        assert load_settings("d").shortcut == Shortcut.standard()
+    }
+}
+
+test "the history of the first version still loads" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.write_text("d/history.json", "{\"items\":[\"new\",\"old\"]}")?
+        let h = load_history("d")
+        assert h.items.len() == 2
+        assert h.items[0].same(Item.of_text("new"))
+    }
+}
+
+test "small files are kept, big ones and folders are not" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d")?
+        std.sys.Fs.make_dir_all("docs/sub")?
+        std.sys.write_text("docs/a.txt", "one")?
+        std.sys.write_text("docs/sub/a.txt", "two")?
+        std.sys.Fs.write("docs/limit.bin", Vec.filled(MAX_FILE_BYTES, 1))?
+        std.sys.Fs.write("docs/big.bin", Vec.filled(MAX_FILE_BYTES + 1, 1))?
+        let .Some(item) = keep_files("d", ["docs/a.txt", "docs/sub/a.txt"]) else { assert false; return }
+        assert item.text == "a.txt\na.txt"
+        assert item.label() == "a.txt, a.txt"
+        assert item.size == 6
+        assert std.sys.Fs.read_text("d/data/${item.folder}/1/a.txt")? == "one"
+        assert std.sys.Fs.read_text("d/data/${item.folder}/2/a.txt")? == "two"
+        assert keep_files("d", ["docs/limit.bin"]).is_some()
+        assert keep_files("d", ["docs/big.bin"]).is_none()
+        assert keep_files("d", ["docs/limit.bin", "docs/a.txt"]).is_none()
+        assert keep_files("d", ["docs/sub"]).is_none()
+        assert keep_files("d", ["docs/missing.txt"]).is_none()
+    }
+}
+
+test "contents are deleted with their item" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("d/data/mine")?
+        std.sys.write_text("a.txt", "one")?
+        std.sys.write_text("b.txt", "two")?
+        let h = History.empty()
+        for path in ["a.txt", "b.txt"] {
+            let .Some(item) = keep_files("d", [path.clone()]) else { assert false; return }
+            let _ = h.add(item)
+        }
+        let gone = h.items[0].folder.clone()
+        let stays = h.items[1].folder.clone()
+        h.remove(0)
+        sweep("d", h)
+        assert !std.sys.Fs.exists("d/data/$gone")?
+        assert std.sys.Fs.exists("d/data/$stays/1/a.txt")?
+        assert std.sys.Fs.exists("d/data/mine")?
+    }
+}
+
+test "previews keep their shape" {
+    assert fit(Point { x: 1920, y: 1080 }, 160, 90).x == 160
+    assert fit(Point { x: 100, y: 1000 }, 160, 90).x == 9
+    assert fit(Point { x: 5000, y: 2 }, 160, 90).y == 1
+    assert fit(Point { x: 20, y: 10 }, 160, 90).x == 20
+}
+
+test "details say what and when" {
+    let now: i64 = 1_000_000_000_000
+    let it = Item { kind: .Files, text: "a.pdf", folder: "f", size: 1_258_291, at: now - 300_000 }
+    assert it.detail(now) == "File  ·  1.2 MB  ·  5 min ago"
+    assert Item.of_text("https://x.org").detail(now) == "Link"
+    assert Item { at: now - 90_000_000, ..Item.of_text("a\nb") }.detail(now) == "Text  ·  2 lines  ·  Yesterday"
+    assert size_label(1_048_575) == "1024 KB" || size_label(1_048_575) == "1.0 MB"
+}
+
+test "copying again updates the time" {
+    let h = History.empty()
+    let _ = h.add(Item { at: 1, ..Item.of_text("a") })
+    let _ = h.add(Item { at: 2, ..Item.of_text("b") })
+    let _ = h.add(Item { at: 3, ..Item.of_text("a") })
+    assert h.items.len() == 2
+    assert h.items[0].at == 3
+}

@@ -1,0 +1,64 @@
+/// Copied files as Linux file managers write them: one `file://` address a line.
+namespace clip50
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { return .Some(b - 48) }
+    if b >= 65 && b <= 70 { return .Some(b - 55) }
+    if b >= 97 && b <= 102 { return .Some(b - 87) }
+    .None
+}
+
+/// The path in a `file:` address, or nothing for any other address.
+pub fn path_of_uri(uri: str) -> Option<str> {
+    if !uri.starts_with("file:/") { return .None }
+    let b: Vec<u8> = std.bytes.of_str(uri)
+    let i: u64 = 5
+    if b.len() > 6 && b[6] == 47 {
+        // `file://host/path`: the computer's name is skipped.
+        i = 7
+        while i < b.len() && b[i] != 47 { i += 1 }
+    }
+    let out: Vec<u8> = []
+    while i < b.len() {
+        if b[i] == 37 && i + 2 < b.len() {
+            if hex_value(b[i + 1]) is .Some(h) {
+                if hex_value(b[i + 2]) is .Some(l) {
+                    out.push(h * 16 + l)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        out.push(b[i])
+        i += 1
+    }
+    if out.len() == 0 { return .None }
+    .Some(std.text.from_utf8_lossy(out))
+}
+
+/// The files in a copied list. Lines that are not files, such as `copy` or a web address, make
+/// the result empty when there is no file at all.
+pub fn paths_of_uris(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if path_of_uri(line.trim()) is .Some(path) { out.push(path) }
+    }
+    out
+}
+
+pub fn uri_of_path(path: str) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let out: Vec<u8> = std.bytes.of_str("file://")
+    for b in std.bytes.of_str(path) {
+        let plain: bool = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+            || b == 45 || b == 46 || b == 47 || b == 95 || b == 126
+        if plain {
+            out.push(b)
+        } else {
+            out.push(37)
+            out.push(digits.byte((b >> 4).to_u64()))
+            out.push(digits.byte((b & 15).to_u64()))
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}

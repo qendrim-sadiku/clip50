@@ -1,0 +1,30 @@
+namespace clip50
+
+test "file addresses become paths and back" {
+    let text: str = "copy\nfile:///home/a/my%20file%20%C3%AB.txt\r\nfile://pc/tmp/b.txt\nfile:/c.txt\nhttps://x.test/d"
+    let paths: Vec<str> = paths_of_uris(text)
+    assert paths.len() == 3
+    assert paths[0] == "/home/a/my file ë.txt"
+    assert paths[1] == "/tmp/b.txt"
+    assert paths[2] == "/c.txt"
+    assert uri_of_path("/home/a/my file ë.txt") == "file:///home/a/my%20file%20%C3%AB.txt"
+    assert paths_of_uris("https://x.test/d").len() == 0
+    // A broken escape stays as it is.
+    assert path_of_uri("file:///100%") == .Some("/100%")
+}
+
+test "Linux keys keep the numbers used on Windows" {
+    assert code_of_sym(0x76) == 86
+    assert sym_of_code(86) == 0x76
+    for code in [48u32, 57, 65, 90, 112, 123, 32, 45, 186, 222] { assert code_of_sym(sym_of_code(code)) == code }
+    assert is_modifier_key(code_of_sym(0xFFE3)) && is_modifier_key(code_of_sym(0xFFEB))
+    assert code_of_sym(0x1008FF13) == 0
+    assert shortcut_words(Shortcut.standard()) == "Ctrl + Alt + V"
+    assert shortcut_words(Shortcut { mods: MOD_WIN, key: 120 }) == "Win + F9"
+    assert mods_of_x(x_mods(MOD_CTRL | MOD_WIN) | 18) == MOD_CTRL | MOD_WIN
+}
+
+test "the start file quotes the program's path" {
+    let text: str = startup_entry("/opt/my \"apps\"/100%/clip50")
+    assert text.contains("\nExec=\"/opt/my \\\"apps\\\"/100%%/clip50\" --hidden\n")
+}

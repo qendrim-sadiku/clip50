@@ -1,0 +1,18 @@
+/// Starts Clip50 on Linux.
+namespace clip50.linux
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, clip50.Xlib, clip50.Libc, clip50.Cairo, clip50.Gio, clip50.Pen.Cairo } {
+        // What was copied can be private, so only this user may read the saved files.
+        let _ = clip50.Libc.umask(0o077)
+        let dir: str = clip50.data_folder()
+        let ready: bool = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+        if !ready {
+            std.sys.Stdio.eprintln("Clip50 cannot create its folder: $dir")
+            return 1
+        }
+        let code: u8 = clip50.run_linux(dir, std.os.args().contains(clip50.QUIET_FLAG))
+        if code == 2 { std.sys.Stdio.eprintln("Clip50 needs an X11 desktop (or XWayland).") }
+        code
+    }
+}

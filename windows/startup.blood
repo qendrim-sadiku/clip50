@@ -1,0 +1,44 @@
+/// "Start with Windows": a value in this user's `Run` registry key. The registry is the only
+/// record of the choice, so the switch always shows what Windows will really do.
+namespace clip50
+
+priv const CURRENT_USER: u64 = 0xFFFF_FFFF_8000_0001
+priv const RUN_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+priv const RUN_NAME: str = "Clip50"
+
+/// This program's own path in quotes, as the `Run` key needs it.
+priv fn startup_command() -> Option<str> needs { Win } {
+    let buf: Vec<u16> = Vec.filled(32768, 0)
+    let n: u64 = Win.module_file(0, mut buf, 32768).to_u64()
+    if n == 0 || n >= 32768 { return .None }
+    .Some("\"${std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..n])}\" $QUIET_FLAG")
+}
+
+/// The command Windows runs for Clip50 at sign-in, if there is one.
+priv fn saved_command() -> Option<str> needs { Win } {
+    let buf: Vec<u16> = Vec.filled(32768, 0)
+    let bytes: u32 = 65536
+    if Win.reg_get(CURRENT_USER, wide(RUN_KEY), wide(RUN_NAME), 2, 0, mut buf, mut bytes) != 0 { return .None }
+    let end: u64 = 0
+    while end < buf.len() && buf[end] != 0 { end += 1 }
+    .Some(std.utf16.utf16_to_utf8_lossy(buf.view_of()[0..end]))
+}
+
+pub fn starts_with_windows() -> bool needs { Win } { saved_command() is .Some(_) }
+
+/// Turns starting with Windows on or off. Returns whether Windows accepted it.
+pub fn set_starts_with_windows(on: bool) -> bool needs { Win } {
+    if !on { return Win.reg_delete(CURRENT_USER, wide(RUN_KEY), wide(RUN_NAME)) == 0 }
+    let .Some(command) = startup_command() else { return false }
+    let data: Vec<u16> = wide(command)
+    Win.reg_set(CURRENT_USER, wide(RUN_KEY), wide(RUN_NAME), 1, data, (data.len() * 2).to_u32()) == 0
+}
+
+/// If `clip50.exe` was moved since the switch was turned on, points Windows at its new place.
+pub fn follow_moved_program() needs { Win } {
+    if saved_command() is .Some(old) {
+        if startup_command() is .Some(now) {
+            if old != now { let _ = set_starts_with_windows(true) }
+        }
+    }
+}

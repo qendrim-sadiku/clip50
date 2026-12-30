@@ -1,0 +1,201 @@
+/// The X11, Cairo, Pango and GLib functions Clip50 calls on Linux, and small helpers around them.
+/// Pointers and X ids are plain `u64`s. An `XEvent` is 24 words; the comments give the C fields.
+namespace clip50
+
+pub extern service Xlib {
+    fn open_display(name: u64) -> u64 = "XOpenDisplay"
+    fn connection(d: u64) -> u64 = "XGetXCBConnection"
+    fn on_error(f: std.ffi.CFn<fn(u64, u64) -> i32>) -> u64 = "XSetErrorHandler"
+    @c_symbol("clip50_ignore_x_error")
+    fn ignore_handler() -> std.ffi.CFn<fn(u64, u64) -> i32>
+    fn default_screen(d: u64) -> i32 = "XDefaultScreen"
+    fn root(d: u64) -> u64 = "XDefaultRootWindow"
+    fn default_visual(d: u64, screen: i32) -> u64 = "XDefaultVisual"
+    fn default_depth(d: u64, screen: i32) -> i32 = "XDefaultDepth"
+    fn display_width(d: u64, screen: i32) -> i32 = "XDisplayWidth"
+    fn display_height(d: u64, screen: i32) -> i32 = "XDisplayHeight"
+    fn match_visual(d: u64, screen: i32, depth: i32, class: i32, @ptr mut info: [u64]) -> i32 = "XMatchVisualInfo"
+    fn create_colormap(d: u64, w: u64, visual: u64, alloc: i32) -> u64 = "XCreateColormap"
+    fn create_window(d: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border: u32, depth: i32, class: u32, visual: u64, mask: u64, @ptr attrs: [u64]) -> u64 = "XCreateWindow"
+    fn store_name(d: u64, w: u64, @ptr name: [u8]) -> i32 = "XStoreName"
+    fn font_cursor(d: u64, shape: u32) -> u64 = "XCreateFontCursor"
+    fn map_raised(d: u64, w: u64) -> i32 = "XMapRaised"
+    fn unmap(d: u64, w: u64) -> i32 = "XUnmapWindow"
+    fn move_resize(d: u64, w: u64, x: i32, y: i32, width: u32, height: u32) -> i32 = "XMoveResizeWindow"
+    fn select_input(d: u64, w: u64, mask: i64) -> i32 = "XSelectInput"
+    fn next_event(d: u64, @ptr mut e: [u64]) -> i32 = "XNextEvent"
+    fn filter_event(@ptr mut e: [u64], w: u64) -> i32 = "XFilterEvent"
+    fn check_event(d: u64, w: u64, kind: i32, @ptr mut e: [u64]) -> i32 = "XCheckTypedWindowEvent"
+    fn send_event(d: u64, w: u64, propagate: i32, mask: i64, @ptr e: [u64]) -> i32 = "XSendEvent"
+    fn sync(d: u64, discard: i32) -> i32 = "XSync"
+    fn flush(d: u64) -> i32 = "XFlush"
+    fn free(p: u64) -> i32 = "XFree"
+    fn atom(d: u64, @ptr name: [u8], only_known: i32) -> u64 = "XInternAtom"
+    fn default_option(d: u64, @ptr program: [u8], @ptr name: [u8]) -> u64 = "XGetDefault"
+    fn query_pointer(d: u64, w: u64, mut root: u64, mut child: u64, mut x: i32, mut y: i32, mut wx: i32, mut wy: i32, mut mask: u32) -> i32 = "XQueryPointer"
+
+    fn selection_owner(d: u64, selection: u64) -> u64 = "XGetSelectionOwner"
+    fn own_selection(d: u64, selection: u64, w: u64, time: u64) -> i32 = "XSetSelectionOwner"
+    fn convert_selection(d: u64, selection: u64, target: u64, property: u64, w: u64, time: u64) -> i32 = "XConvertSelection"
+    fn get_property(d: u64, w: u64, property: u64, offset: i64, length: i64, delete: i32, wanted: u64, mut kind: u64, mut format: i32, mut count: u64, mut after: u64, mut data: u64) -> i32 = "XGetWindowProperty"
+    fn set_bytes(d: u64, w: u64, property: u64, kind: u64, format: i32, mode: i32, @ptr data: [u8], count: i32) -> i32 = "XChangeProperty"
+    fn set_words(d: u64, w: u64, property: u64, kind: u64, format: i32, mode: i32, @ptr data: [u64], count: i32) -> i32 = "XChangeProperty"
+    fn watch_selection(d: u64, w: u64, selection: u64, mask: u64) = "XFixesSelectSelectionInput"
+    fn fixes_events(d: u64, mut event_base: i32, mut error_base: i32) -> i32 = "XFixesQueryExtension"
+
+    fn grab_keyboard(d: u64, w: u64, owner_events: i32, pointer: i32, keyboard: i32, time: u64) -> i32 = "XGrabKeyboard"
+    fn ungrab_keyboard(d: u64, time: u64) -> i32 = "XUngrabKeyboard"
+    fn grab_pointer(d: u64, w: u64, owner_events: i32, mask: u32, pointer: i32, keyboard: i32, confine: u64, cursor: u64, time: u64) -> i32 = "XGrabPointer"
+    fn ungrab_pointer(d: u64, time: u64) -> i32 = "XUngrabPointer"
+    fn ungrab_key(d: u64, key: i32, mods: u32, w: u64) -> i32 = "XUngrabKey"
+    fn keycode(d: u64, sym: u64) -> u8 = "XKeysymToKeycode"
+    fn keysym(d: u64, code: u8, group: i32, level: i32) -> u64 = "XkbKeycodeToKeysym"
+    fn plain_repeat(d: u64, on: i32, supported: u64) -> i32 = "XkbSetDetectableAutoRepeat"
+    fn keys_down(d: u64, @ptr mut keys: [u8]) -> i32 = "XQueryKeymap"
+    fn refresh_keys(@ptr mut e: [u64]) -> i32 = "XRefreshKeyboardMapping"
+    fn fake_key(d: u64, key: u32, down: i32, delay: u64) -> i32 = "XTestFakeKeyEvent"
+
+    fn locale_modifiers(@ptr mods: [u8]) -> u64 = "XSetLocaleModifiers"
+    fn open_im(d: u64, db: u64, name: u64, class: u64) -> u64 = "XOpenIM"
+    fn create_ic(im: u64, @ptr style_name: [u8], style: u64, @ptr window_name: [u8], w: u64, end: u64) -> u64 = "XCreateIC"
+    fn focus_ic(ic: u64) = "XSetICFocus"
+    fn lookup(ic: u64, @ptr mut e: [u64], @ptr mut out: [u8], cap: i32, mut sym: u64, mut status: i32) -> i32 = "Xutf8LookupString"
+
+    fn monitors(d: u64, w: u64, active: i32, mut count: i32) -> u64 = "XRRGetMonitors"
+    fn free_monitors(list: u64) = "XRRFreeMonitors"
+
+    fn grab_key(c: u64, owner_events: u8, w: u32, mods: u16, key: u8, pointer: u8, keyboard: u8) -> u32 = "xcb_grab_key_checked"
+    fn request_error(c: u64, cookie: u32) -> u64 = "xcb_request_check"
+}
+
+pub extern service Libc {
+    fn copy_out(@ptr mut dst: [u8], src: u64, bytes: u64) -> u64 = "memcpy"
+    fn length(p: u64) -> u64 = "strlen"
+    fn free(p: u64) = "free"
+    fn sleep_us(us: u32) -> i32 = "usleep"
+    fn locale(category: i32, @ptr name: [u8]) -> u64 = "setlocale"
+    fn umask(mode: u32) -> u32 = "umask"
+}
+
+pub extern service Cairo {
+    fn on_window(d: u64, w: u64, visual: u64, width: i32, height: i32) -> u64 = "cairo_xlib_surface_create"
+    fn image(format: i32, w: i32, h: i32) -> u64 = "cairo_image_surface_create"
+    fn load_png(@ptr path: [u8]) -> u64 = "cairo_image_surface_create_from_png"
+    fn save_png(s: u64, @ptr path: [u8]) -> i32 = "cairo_surface_write_to_png"
+    fn image_width(s: u64) -> i32 = "cairo_image_surface_get_width"
+    fn image_height(s: u64) -> i32 = "cairo_image_surface_get_height"
+    fn surface_status(s: u64) -> i32 = "cairo_surface_status"
+    fn free_surface(s: u64) = "cairo_surface_destroy"
+    fn create(s: u64) -> u64 = "cairo_create"
+    fn destroy(c: u64) = "cairo_destroy"
+    fn status(c: u64) -> i32 = "cairo_status"
+    fn save(c: u64) = "cairo_save"
+    fn restore(c: u64) = "cairo_restore"
+    fn push_group(c: u64) = "cairo_push_group"
+    fn pop_group(c: u64) = "cairo_pop_group_to_source"
+    fn set_operator(c: u64, op: i32) = "cairo_set_operator"
+    fn color(c: u64, r: f64, g: f64, b: f64) = "cairo_set_source_rgb"
+    fn source(c: u64, s: u64, x: f64, y: f64) = "cairo_set_source_surface"
+    fn paint(c: u64) = "cairo_paint"
+    fn new_path(c: u64) = "cairo_new_path"
+    fn new_part(c: u64) = "cairo_new_sub_path"
+    fn arc(c: u64, x: f64, y: f64, r: f64, from: f64, to: f64) = "cairo_arc"
+    fn move_to(c: u64, x: f64, y: f64) = "cairo_move_to"
+    fn line_to(c: u64, x: f64, y: f64) = "cairo_line_to"
+    fn close(c: u64) = "cairo_close_path"
+    fn fill(c: u64) = "cairo_fill"
+    fn stroke(c: u64) = "cairo_stroke"
+    fn clip(c: u64) = "cairo_clip"
+    fn line_width(c: u64, w: f64) = "cairo_set_line_width"
+    fn line_cap(c: u64, cap: i32) = "cairo_set_line_cap"
+    fn line_join(c: u64, join: i32) = "cairo_set_line_join"
+    fn translate(c: u64, x: f64, y: f64) = "cairo_translate"
+    fn scale(c: u64, x: f64, y: f64) = "cairo_scale"
+
+    fn layout(c: u64) -> u64 = "pango_cairo_create_layout"
+    fn show_layout(c: u64, l: u64) = "pango_cairo_show_layout"
+    fn layout_font(l: u64, font: u64) = "pango_layout_set_font_description"
+    fn layout_text(l: u64, @ptr text: [u8], length: i32) = "pango_layout_set_text"
+    fn layout_width(l: u64, width: i32) = "pango_layout_set_width"
+    fn layout_cut(l: u64, mode: i32) = "pango_layout_set_ellipsize"
+    fn layout_single(l: u64, on: i32) = "pango_layout_set_single_paragraph_mode"
+    fn layout_size(l: u64, mut w: i32, mut h: i32) = "pango_layout_get_pixel_size"
+    fn font() -> u64 = "pango_font_description_new"
+    fn font_family(f: u64, @ptr name: [u8]) = "pango_font_description_set_family"
+    fn font_weight(f: u64, weight: i32) = "pango_font_description_set_weight"
+    fn font_size(f: u64, size: f64) = "pango_font_description_set_absolute_size"
+    fn free_font(f: u64) = "pango_font_description_free"
+    fn unref(o: u64) = "g_object_unref"
+}
+
+pub extern service Gio {
+    fn schemas() -> u64 = "g_settings_schema_source_get_default"
+    fn schema(source: u64, @ptr id: [u8], recursive: i32) -> u64 = "g_settings_schema_source_lookup"
+    fn has_key(schema: u64, @ptr key: [u8]) -> i32 = "g_settings_schema_has_key"
+    fn free_schema(schema: u64) = "g_settings_schema_unref"
+    fn settings(@ptr id: [u8]) -> u64 = "g_settings_new"
+    fn string(settings: u64, @ptr key: [u8]) -> u64 = "g_settings_get_string"
+    fn free(p: u64) = "g_free"
+    fn unref(o: u64) = "g_object_unref"
+}
+
+/// X reports a failed request here, for example when another window has just closed. The default
+/// handler would end the program, and nothing Clip50 does depends on such a request.
+@c_fn("clip50_ignore_x_error")
+priv fn ignore_x_error(display: u64, error: u64) -> i32 { 0 }
+
+pub fn ignore_x_errors() needs { Xlib } { let _ = Xlib.on_error(Xlib.ignore_handler()) }
+
+/// A C string.
+pub fn cstr(s: str) -> Vec<u8> {
+    let out: Vec<u8> = std.bytes.of_str(s)
+    out.push(0)
+    out
+}
+
+/// The text a C pointer points at.
+pub fn text_at(p: u64) -> str needs { Libc } {
+    if p == 0 { return "" }
+    std.text.from_utf8_lossy(bytes_at(p, Libc.length(p)))
+}
+
+pub fn bytes_at(p: u64, count: u64) -> Vec<u8> needs { Libc } {
+    let out: Vec<u8> = Vec.filled(count, 0)
+    if count > 0 { let _ = Libc.copy_out(mut out, p, count) }
+    out
+}
+
+pub fn low(word: u64) -> i32 { word.to_u32().to_i32() }
+pub fn high(word: u64) -> i32 { (word >> 32).to_u32().to_i32() }
+
+pub fn atom(d: u64, name: str) -> u64 needs { Xlib } { Xlib.atom(d, cstr(name), 0) }
+
+/// A window property: its type, and its bytes. Lists of ids take 8 bytes each.
+pub struct Property { pub kind: u64, pub data: Vec<u8> }
+
+pub fn read_property(d: u64, w: u64, name: u64, delete: bool, most: u64) -> Property needs { Xlib, Libc } {
+    let kind: u64 = 0
+    let format: i32 = 0
+    let count: u64 = 0
+    let after: u64 = 0
+    let p: u64 = 0
+    let words: i64 = (most / 4 + 1).to_i64()
+    if Xlib.get_property(d, w, name, 0, words, if delete { 1 } else { 0 }, 0, mut kind, mut format, mut count, mut after, mut p) != 0 {
+        return Property { kind: 0, data: [] }
+    }
+    if p == 0 { return Property { kind, data: [] } }
+    let each: u64 = match format { 32 => 8, 16 => 2, _ => 1 }
+    let data: Vec<u8> = if after == 0 { bytes_at(p, count * each) } else { [] }
+    let _ = Xlib.free(p)
+    Property { kind, data }
+}
+
+pub fn ids_of(data: Vec<u8>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..data.len() / 8 {
+        let id: u64 = 0
+        for j in 0..8u64 { id = id | (data[i * 8 + j].to_u64() << (j * 8)) }
+        out.push(id)
+    }
+    out
+}

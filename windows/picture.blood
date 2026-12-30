@@ -1,0 +1,77 @@
+/// Reading, saving and drawing images with GDI+, which is part of Windows.
+namespace clip50
+
+/// Windows' built-in PNG encoder, {557CF406-1A04-11D3-9A73-0000F81EF32E}.
+priv const PNG_ENCODER: [u8; 16] = [0x06, 0xF4, 0x7C, 0x55, 0x04, 0x1A, 0xD3, 0x11, 0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E]
+priv const THUMB_W: i32 = 240
+priv const THUMB_H: i32 = 160
+
+pub fn start_pictures() needs { Win } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    input.push_u64_le(1)
+    input.push_u64_le(0)
+    input.push_u64_le(0)
+    let token: u64 = 0
+    let _ = Win.gp_startup(mut token, input, 0)
+}
+
+/// A GDI+ copy of a clipboard bitmap, or 0. Free it with `Win.gp_dispose`.
+pub fn picture_of_bitmap(bitmap: u64) -> u64 needs { Win } {
+    let image: u64 = 0
+    if Win.gp_from_hbitmap(bitmap, 0, mut image) != 0 { return 0 }
+    image
+}
+
+pub fn save_picture(image: u64, path: str) -> bool needs { Win } {
+    Win.gp_save(image, wide(path), PNG_ENCODER, 0) == 0
+}
+
+pub fn load_picture(path: str) -> u64 needs { Win } {
+    let image: u64 = 0
+    if Win.gp_load(wide(path), mut image) != 0 { return 0 }
+    image
+}
+
+pub fn picture_size(image: u64) -> Point needs { Win } {
+    let w: u32 = 0
+    let h: u32 = 0
+    let _ = Win.gp_width(image, mut w)
+    let _ = Win.gp_height(image, mut h)
+    Point { x: w.to_i32(), y: h.to_i32() }
+}
+
+/// Checks a saved image, makes its small preview and returns its size.
+pub fn make_thumb(path: str, thumb: str) -> Option<Point> needs { Win } {
+    let image: u64 = load_picture(path)
+    if image == 0 { return .None }
+    let size: Point = picture_size(image)
+    let small: Point = fit(size, THUMB_W, THUMB_H)
+    let canvas: u64 = 0
+    let done: bool = false
+    if Win.gp_new_bitmap(small.x, small.y, 0, 0x26200A, 0, mut canvas) == 0 {
+        let g: u64 = 0
+        if Win.gp_graphics(canvas, mut g) == 0 {
+            let _ = Win.gp_quality(g, 7)
+            done = Win.gp_draw(g, image, 0, 0, small.x, small.y) == 0
+            let _ = Win.gp_end_graphics(g)
+        }
+        done = save_picture(canvas, thumb) && done
+        let _ = Win.gp_dispose(canvas)
+    }
+    let _ = Win.gp_dispose(image)
+    if done { .Some(size) } else { .None }
+}
+
+/// An image file as a bitmap for the clipboard, or 0. See-through parts become white.
+pub fn bitmap_of_file(path: str) -> u64 needs { Win } {
+    let image: u64 = load_picture(path)
+    if image == 0 { return 0 }
+    let section: u64 = 0
+    let _ = Win.gp_to_hbitmap(image, mut section, 0xFFFF_FFFF)
+    let _ = Win.gp_dispose(image)
+    if section == 0 { return 0 }
+    // The clipboard needs an ordinary bitmap, not the kind GDI+ returns.
+    let bitmap: u64 = Win.copy_image(section, 0, 0, 0, 0)
+    let _ = Win.delete_object(section)
+    bitmap
+}

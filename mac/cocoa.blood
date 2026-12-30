@@ -1,0 +1,205 @@
+/// The macOS functions Clip50 calls, and small helpers around them. Objects are plain `u64`s.
+/// `objc_msgSend` is listed once for each shape of call. No method that returns a rectangle is
+/// used, because Intel Macs need another function for those.
+namespace clip50
+
+@repr(C) @derive(Copy)
+pub struct MacPoint { pub x: f64, pub y: f64 }
+
+@repr(C) @derive(Copy)
+pub struct MacRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+@repr(C) @derive(Copy)
+pub struct MacTransform { pub a: f64, pub b: f64, pub c: f64, pub d: f64, pub tx: f64, pub ty: f64 }
+
+pub extern service Objc {
+    fn class(@ptr name: [u8]) -> u64 = "objc_getClass"
+    fn sel(@ptr name: [u8]) -> u64 = "sel_registerName"
+    fn new_class(parent: u64, @ptr name: [u8], extra: u64) -> u64 = "objc_allocateClassPair"
+    fn add_method(class: u64, sel: u64, f: std.ffi.CFn<fn(u64, u64, u64, u64) -> u8>, @ptr types: [u8]) -> u8 = "class_addMethod"
+    fn register_class(class: u64) = "objc_registerClassPair"
+    fn push_pool() -> u64 = "objc_autoreleasePoolPush"
+    fn pop_pool(p: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: u64) -> u64 = "objc_retain"
+
+    fn send(o: u64, sel: u64) -> u64 = "objc_msgSend"
+    fn send1(o: u64, sel: u64, a: u64) -> u64 = "objc_msgSend"
+    fn send2(o: u64, sel: u64, a: u64, b: u64) -> u64 = "objc_msgSend"
+    fn send4(o: u64, sel: u64, a: u64, b: u64, c: u64, d: u64) -> u64 = "objc_msgSend"
+    fn send_real(o: u64, sel: u64, a: f64) -> u64 = "objc_msgSend"
+    fn send_bytes(o: u64, sel: u64, @ptr data: [u8], count: u64) -> u64 = "objc_msgSend"
+    fn send_text(o: u64, sel: u64, @ptr data: [u8], count: u64, encoding: u64) -> u64 = "objc_msgSend"
+    fn send_window(o: u64, sel: u64, move r: MacRect, style: u64, backing: u64, later: u64) -> u64 = "objc_msgSend"
+    fn send_rect(o: u64, sel: u64, move r: MacRect, flag: u64) -> u64 = "objc_msgSend"
+    fn send_event(o: u64, sel: u64, kind: u64, move at: MacPoint, flags: u64, time: f64, window: i64, context: u64, subtype: i16, a: i64, b: i64) -> u64 = "objc_msgSend"
+    fn real(o: u64, sel: u64) -> f64 = "objc_msgSend"
+    fn point(o: u64, sel: u64) -> MacPoint = "objc_msgSend"
+
+    @c_symbol("clip50_mac_reopen")
+    fn reopen_method() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> u8>
+    @c_symbol("clip50_mac_status_click")
+    fn status_method() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> u8>
+}
+
+pub extern service Mac {
+    fn copy_out(@ptr mut dst: [u8], src: u64, bytes: u64) -> u64 = "memcpy"
+    fn length(p: u64) -> u64 = "strlen"
+    fn program_path(@ptr mut out: [u8], mut size: u32) -> i32 = "_NSGetExecutablePath"
+    fn umask(mode: u16) -> u16 = "umask"
+    fn sleep_us(us: u32) -> i32 = "usleep"
+    fn release(o: u64) = "CFRelease"
+
+    @c_symbol("clip50_mac_hotkey")
+    fn hotkey_handler() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    fn event_target() -> u64 = "GetApplicationEventTarget"
+    fn install_handler(target: u64, f: std.ffi.CFn<fn(u64, u64, u64) -> i32>, count: u64, @ptr kinds: [u32], data: u64, out: u64) -> i32 = "InstallEventHandler"
+    fn register_hotkey(key: u32, mods: u32, id: u64, target: u64, options: u32, mut ref: u64) -> i32 = "RegisterEventHotKey"
+    fn unregister_hotkey(ref: u64) -> i32 = "UnregisterEventHotKey"
+
+    fn trusted(options: u64) -> u8 = "AXIsProcessTrustedWithOptions"
+    fn key_event(source: u64, key: u16, down: u8) -> u64 = "CGEventCreateKeyboardEvent"
+    fn event_flags(e: u64, flags: u64) = "CGEventSetFlags"
+    fn post_event(tap: u32, e: u64) = "CGEventPost"
+    fn mouse_event(source: u64) -> u64 = "CGEventCreate"
+    fn event_point(e: u64) -> MacPoint = "CGEventGetLocation"
+    fn flags_now(state: i32) -> u64 = "CGEventSourceFlagsState"
+    fn key_down(state: i32, key: u16) -> u8 = "CGEventSourceKeyState"
+    fn main_display() -> u32 = "CGMainDisplayID"
+    fn displays_at(move p: MacPoint, most: u32, mut id: u32, mut count: u32) -> i32 = "CGGetDisplaysWithPoint"
+    fn display_bounds(id: u32) -> MacRect = "CGDisplayBounds"
+
+    fn color_space(name: u64) -> u64 = "CGColorSpaceCreateWithName"
+    fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate"
+    fn bitmap_image(c: u64) -> u64 = "CGBitmapContextCreateImage"
+    fn save(c: u64) = "CGContextSaveGState"
+    fn restore(c: u64) = "CGContextRestoreGState"
+    fn translate(c: u64, x: f64, y: f64) = "CGContextTranslateCTM"
+    fn scale(c: u64, x: f64, y: f64) = "CGContextScaleCTM"
+    fn fill_color(c: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn line_color(c: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBStrokeColor"
+    fn line_width(c: u64, w: f64) = "CGContextSetLineWidth"
+    fn line_cap(c: u64, cap: i32) = "CGContextSetLineCap"
+    fn line_join(c: u64, join: i32) = "CGContextSetLineJoin"
+    fn round_rect(move r: MacRect, rx: f64, ry: f64, transform: u64) -> u64 = "CGPathCreateWithRoundedRect"
+    fn free_path(p: u64) = "CGPathRelease"
+    fn begin_path(c: u64) = "CGContextBeginPath"
+    fn add_path(c: u64, p: u64) = "CGContextAddPath"
+    fn move_to(c: u64, x: f64, y: f64) = "CGContextMoveToPoint"
+    fn line_to(c: u64, x: f64, y: f64) = "CGContextAddLineToPoint"
+    fn arc(c: u64, x: f64, y: f64, r: f64, from: f64, to: f64, clockwise: i32) = "CGContextAddArc"
+    fn close(c: u64) = "CGContextClosePath"
+    fn fill(c: u64) = "CGContextFillPath"
+    fn stroke(c: u64) = "CGContextStrokePath"
+    fn clip(c: u64) = "CGContextClip"
+    fn quality(c: u64, q: i32) = "CGContextSetInterpolationQuality"
+    fn draw_image(c: u64, move r: MacRect, image: u64) = "CGContextDrawImage"
+    fn image_width(i: u64) -> u64 = "CGImageGetWidth"
+    fn image_height(i: u64) -> u64 = "CGImageGetHeight"
+
+    fn image_source(url: u64, options: u64) -> u64 = "CGImageSourceCreateWithURL"
+    fn image_at(source: u64, index: u64, options: u64) -> u64 = "CGImageSourceCreateImageAtIndex"
+    fn image_target(url: u64, kind: u64, count: u64, options: u64) -> u64 = "CGImageDestinationCreateWithURL"
+    fn add_image(target: u64, image: u64, options: u64) = "CGImageDestinationAddImage"
+    fn finish_image(target: u64) -> u8 = "CGImageDestinationFinalize"
+
+    fn system_font(kind: u32, size: f64, language: u64) -> u64 = "CTFontCreateUIFontForLanguage"
+    fn text_line(text: u64) -> u64 = "CTLineCreateWithAttributedString"
+    fn cut_line(line: u64, width: f64, how: u32, token: u64) -> u64 = "CTLineCreateTruncatedLine"
+    fn line_size(line: u64, mut ascent: f64, mut descent: f64, mut leading: f64) -> f64 = "CTLineGetTypographicBounds"
+    fn draw_line(line: u64, c: u64) = "CTLineDraw"
+    fn text_matrix(c: u64, move m: MacTransform) = "CGContextSetTextMatrix"
+    fn text_position(c: u64, x: f64, y: f64) = "CGContextSetTextPosition"
+}
+
+priv fn mac_cstr(s: str) -> Vec<u8> {
+    let out: Vec<u8> = std.bytes.of_str(s)
+    out.push(0)
+    out
+}
+
+pub fn class(name: str) -> u64 needs { Objc } { Objc.class(mac_cstr(name)) }
+pub fn sel(name: str) -> u64 needs { Objc } { Objc.sel(mac_cstr(name)) }
+
+/// Calls a method without arguments.
+pub fn ask(o: u64, name: str) -> u64 needs { Objc } { Objc.send(o, sel(name)) }
+
+/// Calls a method with one object, number or yes/no (1 or 0).
+pub fn ask1(o: u64, name: str, a: u64) -> u64 needs { Objc } { Objc.send1(o, sel(name), a) }
+
+pub fn ask2(o: u64, name: str, a: u64, b: u64) -> u64 needs { Objc } { Objc.send2(o, sel(name), a, b) }
+
+/// Methods that answer yes or no only set the lowest byte.
+pub fn yes(answer: u64) -> bool { (answer & 0xFF) != 0 }
+
+/// An `NSString`, which the current autorelease pool frees.
+pub fn ns(s: str) -> u64 needs { Objc } {
+    let o: u64 = Objc.send_text(ask(class("NSString"), "alloc"), sel("initWithBytes:length:encoding:"), std.bytes.of_str(s), s.len(), 4)
+    ask(o, "autorelease")
+}
+
+pub fn text_of(o: u64) -> str needs { Objc, Mac } {
+    if o == 0 { return "" }
+    let count: u64 = ask1(o, "lengthOfBytesUsingEncoding:", 4)
+    let p: u64 = ask(o, "UTF8String")
+    if p == 0 || count == 0 { return "" }
+    std.text.from_utf8_lossy(mac_bytes(p, count))
+}
+
+priv fn mac_bytes(p: u64, count: u64) -> Vec<u8> needs { Mac } {
+    let out: Vec<u8> = Vec.filled(count, 0)
+    if count > 0 { let _ = Mac.copy_out(mut out, p, count) }
+    out
+}
+
+/// The bytes of an `NSData`, or none when there are more than `most`.
+pub fn data_of(o: u64, most: u64) -> Vec<u8> needs { Objc, Mac } {
+    if o == 0 { return [] }
+    let count: u64 = ask(o, "length")
+    if count == 0 || count > most { return [] }
+    mac_bytes(ask(o, "bytes"), count)
+}
+
+pub fn ns_data(bytes: Vec<u8>) -> u64 needs { Objc } {
+    Objc.send_bytes(class("NSData"), sel("dataWithBytes:length:"), bytes, bytes.len())
+}
+
+pub fn file_url(path: str) -> u64 needs { Objc } { ask1(class("NSURL"), "fileURLWithPath:", ns(path)) }
+
+pub fn yes_number() -> u64 needs { Objc } { ask1(class("NSNumber"), "numberWithBool:", 1) }
+
+/// A dictionary with one entry.
+pub fn one_entry(key: str, value: u64) -> u64 needs { Objc } {
+    ask2(class("NSDictionary"), "dictionaryWithObject:forKey:", value, ns(key))
+}
+
+/// Custom events that the callbacks put in the queue, so that all work happens in one loop.
+pub const EVENT_HOTKEY: i16 = 1
+pub const EVENT_OPEN: i16 = 2
+pub const EVENT_STATUS: i16 = 3
+
+priv fn post_own_event(subtype: i16) needs { Objc } {
+    let name: str = "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"
+    let e: u64 = Objc.send_event(class("NSEvent"), sel(name), 15, MacPoint { x: 0.0, y: 0.0 }, 0, 0.0, 0, 0, subtype, 0, 0)
+    let _ = ask2(ask(class("NSApplication"), "sharedApplication"), "postEvent:atStart:", e, 0)
+}
+
+/// The shortcut was pressed.
+@c_fn("clip50_mac_hotkey")
+priv fn on_mac_hotkey(next: u64, event: u64, data: u64) -> i32 {
+    provide { Objc } { post_own_event(EVENT_HOTKEY) }
+    0
+}
+
+/// Clip50 was opened again while it runs.
+@c_fn("clip50_mac_reopen")
+priv fn on_mac_reopen(me: u64, cmd: u64, app: u64, visible: u64) -> u8 {
+    provide { Objc } { post_own_event(EVENT_OPEN) }
+    0
+}
+
+/// The icon in the menu bar was clicked.
+@c_fn("clip50_mac_status_click")
+priv fn on_mac_status(me: u64, cmd: u64, sender: u64, unused: u64) -> u8 {
+    provide { Objc } { post_own_event(EVENT_STATUS) }
+    0
+}

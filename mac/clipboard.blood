@@ -1,0 +1,79 @@
+/// The Mac's clipboard ("pasteboard").
+namespace clip50
+
+priv const PLAIN: str = "public.utf8-plain-text"
+priv const PNG: str = "public.png"
+
+pub fn pasteboard() -> u64 needs { Objc } { ask(class("NSPasteboard"), "generalPasteboard") }
+
+/// A number that grows with every copy.
+pub fn pasteboard_count() -> u64 needs { Objc } { ask(pasteboard(), "changeCount") }
+
+pub enum MacCopied { Nothing, Text(str), Files(Vec<str>), Png(Vec<u8>) }
+
+priv fn copied_files(board: u64) -> Vec<str> needs { Objc, Mac } {
+    let out: Vec<str> = []
+    let classes: u64 = ask1(class("NSArray"), "arrayWithObject:", class("NSURL"))
+    let only_files: u64 = one_entry("NSPasteboardURLReadingFileURLsOnlyKey", yes_number())
+    let urls: u64 = ask2(board, "readObjectsForClasses:options:", classes, only_files)
+    if urls == 0 { return out }
+    for i in 0..ask(urls, "count") {
+        let path: str = text_of(ask(ask1(urls, "objectAtIndex:", i), "path"))
+        if !path.is_empty() { out.push(path) }
+    }
+    out
+}
+
+/// Files win over text, and text over images, as on Windows. Copies that a password manager
+/// marked as secret or short-lived are left alone.
+pub fn read_pasteboard() -> MacCopied needs { Objc, Mac } {
+    let board: u64 = pasteboard()
+    let kinds: u64 = ask(board, "types")
+    if kinds == 0 { return .Nothing }
+    for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "com.agilebits.onepassword"] {
+        if yes(ask1(kinds, "containsObject:", ns(mark))) { return .Nothing }
+    }
+    let files: Vec<str> = copied_files(board)
+    if files.len() > 0 { return .Files(files) }
+    let words: u64 = ask1(board, "stringForType:", ns(PLAIN))
+    if words != 0 && ask(words, "length") <= 1_000_000 {
+        let text: str = text_of(words)
+        if !text.trim().is_empty() { return .Text(text) }
+    }
+    let png: Vec<u8> = data_of(ask1(board, "dataForType:", ns(PNG)), MAX_IMAGE_BYTES)
+    if png.len() > 0 { return .Png(move png) }
+    // Most Mac programs copy images as TIFF only.
+    let tiff: u64 = ask1(board, "dataForType:", ns("public.tiff"))
+    if tiff == 0 { return .Nothing }
+    let picture: u64 = ask1(class("NSBitmapImageRep"), "imageRepWithData:", tiff)
+    if picture == 0 { return .Nothing }
+    let made: Vec<u8> = data_of(ask2(picture, "representationUsingType:properties:", 4, ask(class("NSDictionary"), "dictionary")), MAX_IMAGE_BYTES)
+    if made.len() == 0 { return .Nothing }
+    .Png(move made)
+}
+
+/// Puts a saved item on the clipboard. False when its contents are gone or the Mac refused.
+pub fn write_pasteboard(dir: str, it: Item) -> bool needs { Objc, Mac, std.sys.Fs } {
+    let board: u64 = pasteboard()
+    match it.kind {
+        .Text => {
+            let _ = ask(board, "clearContents")
+            yes(ask2(board, "setString:forType:", ns(it.text), ns(PLAIN)))
+        }
+        .Files => {
+            let list: u64 = ask(class("NSMutableArray"), "array")
+            for p in stored_files(dir, it) {
+                if !(std.sys.Fs.exists(p) ?? false) { return false }
+                let _ = ask1(list, "addObject:", file_url(p))
+            }
+            let _ = ask(board, "clearContents")
+            yes(ask1(board, "writeObjects:", list))
+        }
+        .Image => {
+            let png: Vec<u8> = std.sys.Fs.read("${item_dir(dir, it.folder)}/image.png") ?? []
+            if png.len() == 0 { return false }
+            let _ = ask(board, "clearContents")
+            yes(ask2(board, "setData:forType:", ns_data(png), ns(PNG)))
+        }
+    }
+}

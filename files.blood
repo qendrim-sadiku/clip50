@@ -1,0 +1,57 @@
+/// Loading and saving. Each file is written beside its target and then renamed over it, so a
+/// crash cannot leave half a file.
+namespace clip50
+
+priv fn save_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let part: str = "${path}.new"
+    try {
+        std.sys.write_text(part, text)?
+        std.sys.Fs.rename(part, path)?
+        true
+    } catch { _ => false }
+}
+
+pub fn save_history(dir: str, h: History) -> bool needs { std.sys.Fs } {
+    save_text(std.path.join(dir, "history.json"), std.json.encode(h))
+}
+
+pub fn save_settings(dir: str, s: Settings) -> bool needs { std.sys.Fs } {
+    save_text(std.path.join(dir, "settings.json"), std.json.encode(s))
+}
+
+/// The first version of Clip50 saved plain texts only.
+@derive(std.Json)
+struct TextHistory { items: Vec<str> }
+
+priv fn read_history(text: str) -> History fails { std.json.Bad } {
+    try { std.json.decode<History>(text)? } catch { _ => {
+        let old: TextHistory = std.json.decode<TextHistory>(text)?
+        let items: Vec<Item> = []
+        for t in old.items { items.push(Item.of_text(t)) }
+        History { items }
+    } }
+}
+
+/// An unreadable history is set aside as `history.json.bad`, never overwritten.
+pub fn load_history(dir: str) -> History needs { std.sys.Fs } {
+    let path: str = std.path.join(dir, "history.json")
+    if !(std.sys.Fs.exists(path) ?? true) { return History.empty() }
+    try {
+        let text: str = std.sys.Fs.read_text(path)?
+        let h: History = read_history(text)?
+        while h.items.len() > MAX_ITEMS { let _ = h.items.pop()? }
+        h
+    } catch { _ => {
+        try { std.sys.Fs.rename(path, "${path}.bad")? } catch { _ => {} }
+        History.empty()
+    } }
+}
+
+pub fn load_settings(dir: str) -> Settings needs { std.sys.Fs } {
+    let standard: Settings = Settings { shortcut: Shortcut.standard() }
+    try {
+        let text: str = std.sys.Fs.read_text(std.path.join(dir, "settings.json"))?
+        let s: Settings = std.json.decode<Settings>(text)?
+        if s.shortcut.is_usable() { s } else { standard }
+    } catch { _ => standard }
+}

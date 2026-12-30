@@ -1,0 +1,17 @@
+namespace clip50
+
+test "Mac keys keep the numbers used on Windows" {
+    assert code_of_mac_key(9) == 86
+    assert mac_key_of_code(86) == .Some(9)
+    for key in 0u32..127 {
+        let code: u32 = code_of_mac_key(key)
+        if code == 0 || is_modifier_key(code) || key == 76 { continue }
+        assert mac_key_of_code(code) == .Some(key)
+    }
+    // Every letter and digit has a key.
+    for code in 65u32..91 { assert mac_key_of_code(code) is .Some(_) }
+    for code in 48u32..58 { assert mac_key_of_code(code) is .Some(_) }
+    assert mac_shortcut_words(Shortcut.standard()) == "Control + Option + V"
+    assert hotkey_mods(MOD_CTRL | MOD_ALT) == 6144
+    assert mods_of_mac(0x120000) == MOD_WIN | MOD_SHIFT
+}

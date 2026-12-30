@@ -1,0 +1,421 @@
+/// Clip50 on Windows: its window and message loop.
+///
+/// The window class uses Windows' own `DefWindowProcW`, so no C callback is needed: everything
+/// Clip50 reacts to is a posted message that the loop in `run` sees before dispatching it.
+namespace clip50
+
+priv const WM_PAINT: u32 = 0x000F
+priv const WM_CLOSE: u32 = 0x0010
+priv const WM_KEYDOWN: u32 = 0x0100
+priv const WM_CHAR: u32 = 0x0102
+priv const WM_SYSKEYDOWN: u32 = 0x0104
+priv const WM_TIMER: u32 = 0x0113
+priv const WM_MOUSEMOVE: u32 = 0x0200
+priv const WM_LBUTTONDOWN: u32 = 0x0201
+priv const WM_LBUTTONUP: u32 = 0x0202
+priv const WM_RBUTTONUP: u32 = 0x0205
+priv const WM_MOUSEWHEEL: u32 = 0x020A
+priv const WM_HOTKEY: u32 = 0x0312
+priv const WM_CLIPBOARDUPDATE: u32 = 0x031D
+pub const WM_TRAY: u32 = 0x8001
+priv const WM_OPEN: u32 = 0x8002
+
+priv const TIMER_FOCUS: u64 = 1
+priv const TIMER_TRAY: u64 = 2
+
+/// The parts of Clip50 that only Windows has.
+struct Window {
+    hwnd: u64,
+    icon: u64,
+    /// The window that was active when the list opened; pasting goes there. 0 when unknown.
+    target: u64,
+    /// Number of the last clipboard change that was looked at.
+    seen: u32,
+    mouse: Point,
+    fonts: [u64; 5],
+}
+
+/// Looks at the clipboard, unless this change was handled before.
+priv fn Window.capture(mut w: Window, mut a: App) needs { Win, std.sys.Fs, std.sys.Clock } {
+    let now: u32 = Win.clipboard_sequence()
+    if now == w.seen { return }
+    w.seen = now
+    let dir: str = a.dir.clone()
+    let item: Option<Item> = match move read_clipboard(w.hwnd) {
+        .Nothing => .None,
+        .Text(text) => .Some(Item.of_text(text)),
+        .Files(paths) => keep_files(dir, paths),
+        .Png(png) => keep_image(dir, png),
+        .Picture(image) => keep_picture(dir, image),
+    }
+    if item is .Some(found) { a.keep(found) }
+}
+
+priv fn keep_image(dir: str, png: Vec<u8>) -> Option<Item> needs { Win, std.sys.Fs } {
+    let folder: str = keep_png(dir, png)?
+    let place: str = item_dir(dir, folder)
+    let size: Point = make_thumb("$place/image.png", "$place/thumb.png")?
+    .Some(Item { kind: .Image, text: "Image ${size.x} x ${size.y}", folder, size: png.len() })
+}
+
+/// Turns a bitmap from the clipboard into a PNG first.
+priv fn keep_picture(dir: str, image: u64) -> Option<Item> needs { Win, std.sys.Fs } {
+    let path: str = std.path.join(dir, "new.png")
+    let saved: bool = save_picture(image, path)
+    let _ = Win.gp_dispose(image)
+    if !saved { return .None }
+    let png: Vec<u8> = std.sys.Fs.read(path) ?? []
+    let _ = try std.sys.Fs.remove(path)
+    keep_image(dir, png)
+}
+
+/// The clipboard contents for a saved item. Empty when its files are gone.
+priv fn parts_of(dir: str, it: Item) -> Vec<Part> needs { Win, std.sys.Fs } {
+    match it.kind {
+        .Text => text_parts(it.text)
+        .Files => {
+            let paths: Vec<str> = stored_files(dir, it)
+            for p in paths { if !(std.sys.Fs.exists(p) ?? false) { return [] } }
+            file_parts(paths)
+        }
+        .Image => {
+            let path: str = "${item_dir(dir, it.folder)}/image.png"
+            let png: Vec<u8> = std.sys.Fs.read(path) ?? []
+            if png.len() == 0 { return [] }
+            image_parts(path, png)
+        }
+    }
+}
+
+/// Rounded corners, shadow and border, as Windows 11 draws them for its own windows.
+priv fn dress(hwnd: u64, dark: bool) needs { Win } {
+    let _ = Win.window_attribute(hwnd, 33, [2], 4)
+    let _ = Win.window_attribute(hwnd, 20, [if dark { 1 } else { 0 }], 4)
+}
+
+/// Shows the window beside the mouse pointer, inside that screen's work area.
+priv fn Window.open(mut w: Window, mut a: App, page: Page, target: u64) needs { Win, std.sys.Clock } {
+    let p: Point = Point { x: 0, y: 0 }
+    let _ = Win.cursor_pos(mut p)
+    w.mouse = p
+    let empty: Rect = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    let info: MonitorInfo = MonitorInfo { size: 40, monitor: empty, work: empty, flags: 0 }
+    let _ = Win.monitor_info(Win.monitor_at(p, 2), mut info)
+    // Moving there first makes Windows report that screen's scaling.
+    let _ = Win.set_window_pos(w.hwnd, -1, info.work.left, info.work.top, 0, 0, 0x0011)
+    let dpi: i32 = Win.dpi_for_window(w.hwnd).to_i32()
+    if dpi > 0 && dpi != a.dpi {
+        a.dpi = dpi
+        free_fonts(w.fonts)
+        w.fonts = make_fonts(dpi)
+    }
+    let width: i32 = a.px(WIDTH)
+    let height: i32 = a.px(HEIGHT)
+    let x: i32 = std.num.max(info.work.left, std.num.min(p.x, info.work.right - width))
+    let y: i32 = std.num.max(info.work.top, std.num.min(p.y, info.work.bottom - height))
+    a.theme = windows_theme()
+    a.starts = starts_with_windows()
+    dress(w.hwnd, a.theme.dark)
+    w.target = target
+    a.show(page)
+    let _ = Win.set_window_pos(w.hwnd, -1, x, y, width, height, 0x0040)
+    let _ = Win.set_foreground(w.hwnd)
+}
+
+priv fn Window.hide(w: Window, mut a: App) needs { Win } {
+    a.hidden()
+    let _ = Win.show_window(w.hwnd, 0)
+}
+
+/// Puts an item on the clipboard and pastes it into the window that was active before.
+priv fn Window.paste(w: Window, mut a: App, it: Item) needs { Win, std.sys.Fs, std.sys.Clock } {
+    let parts: Vec<Part> = parts_of(a.dir, it)
+    if parts.len() == 0 || !write_clipboard(w.hwnd, parts) {
+        a.say("Could not copy this again")
+        return
+    }
+    a.keep(it)
+    w.hide(mut a)
+    let target: u64 = w.target
+    if target == 0 || Win.is_window(target) == 0 { return }
+    let _ = Win.set_foreground(target)
+    // Wait for that window, and for Enter to be released so it is not typed there as well.
+    for _ in 0..100u64 {
+        if Win.foreground() == target && !is_down(0x0D) { break }
+        Win.sleep(10)
+    }
+    if Win.foreground() == target { let _ = send_paste() }
+}
+
+/// Switches to a new shortcut. If another program already uses it, the old one stays.
+priv fn Window.use_shortcut(w: Window, mut a: App, s: Shortcut) needs { Win, std.sys.Fs } {
+    let label: str = shortcut_label(s)
+    let old: Shortcut = a.settings.shortcut
+    let _ = Win.unregister_hotkey(w.hwnd, 1)
+    let given: bool = Win.register_hotkey(w.hwnd, 1, s.mods | 0x4000, s.key) != 0
+    if given {
+        let _ = tray(w.hwnd, 1, w.icon, "Clip50 - $label")
+    } else {
+        let _ = Win.register_hotkey(w.hwnd, 1, old.mods | 0x4000, old.key)
+    }
+    a.shortcut_answer(s, label, given)
+}
+
+/// Carries out what the app asked for. Returns `true` when Clip50 should quit.
+priv fn Window.answer(w: Window, mut a: App, want: Want) -> bool needs { Win, std.sys.Fs, std.sys.Clock } {
+    match want {
+        .Nothing => {}
+        .Hide => w.hide(mut a)
+        .Paste(it) => w.paste(mut a, it)
+        .Use(s) => w.use_shortcut(mut a, s)
+        .Startup => {
+            let done: bool = set_starts_with_windows(!a.starts)
+            a.starts = starts_with_windows()
+            a.say(if done { "" } else { "Windows did not accept the change" })
+        }
+        .Quit => { return true }
+    }
+    false
+}
+
+/// The shortcut being pressed: this key with the modifiers held down now.
+priv fn held_shortcut(key: u32) -> Shortcut needs { Win } {
+    let mods: u32 = 0
+    if Win.key_state(0x11) < 0 { mods = mods | MOD_CTRL }
+    if Win.key_state(0x12) < 0 { mods = mods | MOD_ALT }
+    if Win.key_state(0x10) < 0 { mods = mods | MOD_SHIFT }
+    if Win.key_state(0x5B) < 0 || Win.key_state(0x5C) < 0 { mods = mods | MOD_WIN }
+    Shortcut { mods, key }
+}
+
+priv fn key_of(code: u32) -> Key {
+    match code {
+        0x1B => .Escape
+        0x0D => .Enter
+        0x26 => .Up
+        0x28 => .Down
+        0x21 => .PageUp
+        0x22 => .PageDown
+        0x24 => .Home
+        0x23 => .End
+        0x2E => .Delete
+        _ => .Other
+    }
+}
+
+priv fn on_key(mut a: App, code: u32) -> Want needs { Win, std.sys.Fs } {
+    if !a.capturing { return a.press(key_of(code)) }
+    if code == 0x1B {
+        a.stop_capturing()
+        return .Nothing
+    }
+    a.captured(held_shortcut(code))
+}
+
+priv fn on_char(mut a: App, unit: u16) {
+    if unit == 8 {
+        a.erase()
+    } else if unit == 127 {
+        a.erase_all()
+    } else if unit >= 32 && !std.utf16.is_high_surrogate(unit) && !std.utf16.is_low_surrogate(unit) {
+        a.typed(std.utf16.utf16_to_utf8_lossy([unit]))
+    }
+}
+
+priv fn Window.tray_menu(mut w: Window, mut a: App) -> bool needs { Win, std.sys.Clock } {
+    let menu: u64 = Win.popup_menu()
+    let _ = Win.append_menu(menu, 0, 1, wide("Open Clip50"))
+    let _ = Win.append_menu(menu, 0, 2, wide("Settings"))
+    let _ = Win.append_menu(menu, 0x800, 0, wide(""))
+    let _ = Win.append_menu(menu, 0, 4, wide("Quit"))
+    let p: Point = Point { x: 0, y: 0 }
+    let _ = Win.cursor_pos(mut p)
+    let _ = Win.set_foreground(w.hwnd)
+    let choice: i32 = Win.track_menu(menu, 0x0100, p.x, p.y, 0, w.hwnd, 0)
+    let _ = Win.destroy_menu(menu)
+    match choice {
+        1 => w.open(mut a, .List, 0)
+        2 => w.open(mut a, .Settings, 0)
+        _ => {}
+    }
+    choice == 4
+}
+
+priv fn Window.paint(w: Window, a: App) needs { Win, Pen } {
+    let paint: Vec<u64> = Vec.filled(9, 0)
+    let screen: u64 = Win.begin_paint(w.hwnd, mut paint)
+    let width: i32 = a.px(WIDTH)
+    let height: i32 = a.px(HEIGHT)
+    let dc: u64 = Win.compatible_dc(screen)
+    let bitmap: u64 = Win.compatible_bitmap(screen, width, height)
+    let old_bitmap: u64 = Win.select(dc, bitmap)
+    let old_font: u64 = Win.select(dc, w.fonts[1])
+    let _ = Win.back_mode(dc, 1)
+    let g: u64 = 0
+    let _ = Win.gp_on_dc(dc, mut g)
+    let _ = Win.gp_smooth(g, 4)
+    let _ = Win.gp_offset(g, 4)
+    let _ = Win.gp_quality(g, 7)
+    let c: Canvas = Canvas { main: dc, shapes: g, dpi: a.dpi, fonts: w.fonts }
+    Pen.fill(c, Rect { left: -20, top: -20, right: width + 20, bottom: height + 20 }, 0, a.theme.back)
+    a.paint(c)
+    let _ = Win.gp_flush(g, 1)
+    let _ = Win.gp_end_graphics(g)
+    let _ = Win.blit(screen, 0, 0, width, height, dc, 0, 0, 0x00CC0020)
+    let _ = Win.select(dc, old_font)
+    let _ = Win.select(dc, old_bitmap)
+    let _ = Win.delete_object(bitmap)
+    let _ = Win.delete_dc(dc)
+    let _ = Win.end_paint(w.hwnd, paint)
+}
+
+// Messages
+
+/// Splits the mouse position out of an `lParam`: two signed 16-bit halves.
+priv fn mouse_point(lparam: u64) -> Point {
+    Point { x: lparam.to_u16().to_i16().to_i32(), y: (lparam >> 16).to_u16().to_i16().to_i32() }
+}
+
+/// Handles one message. Returns `true` when Clip50 should quit.
+priv fn Window.handle(mut w: Window, mut a: App, m: Msg) -> bool needs { Win, Pen, std.sys.Fs, std.sys.Clock } {
+    if m.hwnd != w.hwnd {
+        let _ = Win.dispatch(m)
+        return false
+    }
+    match m.message {
+        WM_CLOSE => { return true }
+        WM_PAINT => { w.paint(a) }
+        WM_CLIPBOARDUPDATE => { w.capture(mut a) }
+        WM_HOTKEY => {
+            if a.capturing {
+                // The current shortcut was pressed again, so it stays.
+                let same: Shortcut = a.settings.shortcut
+                w.use_shortcut(mut a, same)
+            } else if a.visible {
+                w.hide(mut a)
+            } else {
+                w.open(mut a, .List, Win.foreground())
+            }
+        }
+        WM_OPEN => { w.open(mut a, .List, 0) }
+        WM_TRAY => {
+            if m.lparam == WM_LBUTTONUP.to_u64() { w.open(mut a, .List, 0) }
+            if m.lparam == WM_RBUTTONUP.to_u64() {
+                let quit: bool = w.tray_menu(mut a)
+                w.capture(mut a)
+                a.stale = true
+                return quit
+            }
+        }
+        WM_TIMER => {
+            if m.wparam == TIMER_FOCUS && a.visible && Win.foreground() != w.hwnd { w.hide(mut a) }
+            if m.wparam == TIMER_TRAY {
+                // Explorer forgets tray icons when it restarts.
+                let tip: str = "Clip50 - ${a.label}"
+                if !tray(w.hwnd, 1, w.icon, tip) { let _ = tray(w.hwnd, 0, w.icon, tip) }
+            }
+        }
+        WM_KEYDOWN => {
+            let want: Want = on_key(mut a, m.wparam.to_u32())
+            let _ = Win.translate(m)
+            return w.answer(mut a, want)
+        }
+        WM_SYSKEYDOWN => {
+            if a.capturing {
+                let want: Want = a.captured(held_shortcut(m.wparam.to_u32()))
+                return w.answer(mut a, want)
+            } else if m.wparam == 0x73 {
+                w.hide(mut a)
+            }
+        }
+        WM_CHAR => { on_char(mut a, m.wparam.to_u16()) }
+        WM_MOUSEMOVE => {
+            // Opening under the pointer also sends this, so only a real move changes the row.
+            let p: Point = Point { x: 0, y: 0 }
+            let _ = Win.cursor_pos(mut p)
+            if p.x != w.mouse.x || p.y != w.mouse.y {
+                w.mouse = p
+                a.hover(mouse_point(m.lparam))
+            }
+        }
+        WM_LBUTTONUP => {
+            let want: Want = a.click(mouse_point(m.lparam))
+            let quit: bool = w.answer(mut a, want)
+            w.capture(mut a)
+            return quit
+        }
+        WM_MOUSEWHEEL => { a.wheel((m.wparam >> 16).to_u16().to_i16() > 0) }
+        _ => { let _ = Win.dispatch(m) }
+    }
+    false
+}
+
+priv fn own_module() -> u64 needs { Win } { Win.own_module(0) }
+
+priv fn run(dir: str, quiet: bool) -> u8 needs { Win, Pen, std.sys.Fs, std.sys.Clock } {
+    let class: Vec<u16> = wide("Clip50Window")
+    let _ = Win.create_mutex(0, 0, wide("Clip50SingleInstance"))
+    if Win.last_error() == 183 {
+        // Already running: ask that one to open its list.
+        let other: u64 = Win.find_window(class, 0)
+        let _ = Win.allow_foreground(std.u32.MAX)
+        if other != 0 { let _ = Win.post(other, WM_OPEN, 0, 0) }
+        return 0
+    }
+    let _ = Win.set_dpi_context(-4)
+    start_pictures()
+    let proc: u64 = match Win.proc_address(Win.module_handle(c"user32.dll"), c"DefWindowProcW") {
+        .Some(p) => p.raw,
+        .None => 0,
+    }
+    let icon: u64 = Win.load_icon(own_module(), 1)
+    let _ = Win.register_class(WndClass {
+        size: 80, style: 0x00020000, proc, cls_extra: 0, wnd_extra: 0, instance: 0, icon,
+        cursor: Win.load_cursor(0, 32512), background: 0, menu: 0, name: wide_forever("Clip50Window"), icon_small: icon,
+    })
+    // A topmost popup without a taskbar button.
+    let hwnd: u64 = Win.create_window(0x88, class, wide("Clip50"), 0x80000000, 0, 0, 100, 100, 0, 0, 0, 0)
+    if hwnd == 0 { return 1 }
+    let words: Words = Words { startup: "Start with Windows", hint: "or click its icon near the clock", modifiers: "Add Ctrl, Alt or Win to that key", quit: false }
+    let a: App = App.start(dir, words, windows_theme())
+    let w: Window = Window {
+        hwnd, icon, target: 0, seen: Win.clipboard_sequence(), mouse: Point { x: 0, y: 0 }, fonts: make_fonts(96),
+    }
+    follow_moved_program()
+    let s: Shortcut = a.settings.shortcut
+    let label: str = shortcut_label(s)
+    a.label = label.clone()
+    let _ = Win.listen_clipboard(hwnd)
+    let _ = tray(hwnd, 0, icon, "Clip50 - $label")
+    let _ = Win.set_timer(hwnd, TIMER_FOCUS, 150, 0)
+    let _ = Win.set_timer(hwnd, TIMER_TRAY, 5000, 0)
+    if Win.register_hotkey(hwnd, 1, s.mods | 0x4000, s.key) == 0 {
+        w.open(mut a, .Settings, 0)
+        a.say("$label is used by another program")
+    } else if !quiet {
+        w.open(mut a, .List, 0)
+    }
+    let m: Msg = Msg { hwnd: 0, message: 0, pad: 0, wparam: 0, lparam: 0, time: 0, x: 0, y: 0, private: 0 }
+    while Win.get_message(mut m, 0, 0, 0) > 0 {
+        if w.handle(mut a, m) || Win.is_window(hwnd) == 0 { break }
+        if a.stale {
+            a.stale = false
+            let _ = Win.invalidate(hwnd, 0, 0)
+        }
+    }
+    let _ = tray(hwnd, 2, icon, "")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Win, Pen.Gdi } {
+        let home: str = std.sys.Env.var("USERPROFILE") ?? "."
+        let dir: str = std.path.join(home, ".clip50")
+        let ready: bool = try { std.sys.Fs.make_dir_all(dir)?; true } catch { _ => false }
+        if !ready {
+            let _ = Win.message_box(0, wide("Clip50 cannot create its folder: $dir"), wide("Clip50"), 0x10)
+            return 1
+        }
+        run(dir, std.os.args().contains(QUIET_FLAG))
+    }
+}

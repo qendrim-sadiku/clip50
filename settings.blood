@@ -1,0 +1,38 @@
+/// The shortcut that opens the list.
+namespace clip50
+
+pub const MOD_ALT: u32 = 1
+pub const MOD_CTRL: u32 = 2
+pub const MOD_SHIFT: u32 = 4
+pub const MOD_WIN: u32 = 8
+
+/// Modifier bits as `RegisterHotKey` takes them, and a Windows virtual-key code.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Shortcut { pub mods: u32, pub key: u32 }
+
+@derive(std.Json)
+pub struct Settings { pub shortcut: Shortcut }
+
+pub fn Shortcut.standard() -> Shortcut { Shortcut { mods: MOD_CTRL | MOD_ALT, key: 86 } }
+
+pub fn is_modifier_key(key: u32) -> bool {
+    (key >= 16 && key <= 18) || key == 91 || key == 92 || (key >= 160 && key <= 165)
+}
+
+priv fn is_function_key(key: u32) -> bool { key >= 112 && key <= 135 }
+
+/// Shift alone would take over a normal typing key, so other keys need Ctrl, Alt or Win.
+pub fn Shortcut.is_usable(s: Shortcut) -> bool {
+    if s.key == 0 || s.key > 254 || is_modifier_key(s.key) { return false }
+    is_function_key(s.key) || (s.mods & (MOD_CTRL | MOD_ALT | MOD_WIN)) != 0
+}
+
+/// The modifiers for display, such as `Ctrl + Alt + `.
+pub fn Shortcut.prefix(s: Shortcut) -> str {
+    let out: str = ""
+    if (s.mods & MOD_CTRL) != 0 { out.push("Ctrl + ") }
+    if (s.mods & MOD_ALT) != 0 { out.push("Alt + ") }
+    if (s.mods & MOD_SHIFT) != 0 { out.push("Shift + ") }
+    if (s.mods & MOD_WIN) != 0 { out.push("Win + ") }
+    out
+}

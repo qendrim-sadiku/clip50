@@ -1,0 +1,108 @@
+/// What the Linux desktop decides: folders, light or dark, the accent colour, and starting at
+/// sign-in.
+namespace clip50
+
+/// One of the user's folders as the desktop names them, such as `XDG_CONFIG_HOME`.
+priv fn user_folder(name: str, standard: str) -> str needs { std.sys.Env } {
+    let set: str = std.sys.Env.var(name) ?? ""
+    if set.starts_with("/") { return set }
+    std.path.join(std.sys.Env.var("HOME") ?? ".", standard)
+}
+
+pub fn data_folder() -> str needs { std.sys.Env } {
+    std.path.join(user_folder("XDG_DATA_HOME", ".local/share"), "clip50")
+}
+
+pub fn on_wayland() -> bool needs { std.sys.Env } {
+    (std.sys.Env.var("XDG_SESSION_TYPE") ?? "") == "wayland" || !(std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty()
+}
+
+/// The accent colours GNOME offers, lighter ones for dark mode.
+priv fn gnome_accent(name: str, dark: bool) -> u32 {
+    match name {
+        "teal" => if dark { 0x5BC8D0 } else { 0x007184 }
+        "green" => if dark { 0x78D08A } else { 0x15772E }
+        "yellow" => if dark { 0xF5C211 } else { 0x905300 }
+        "orange" => if dark { 0xFF9C5B } else { 0xB62200 }
+        "red" => if dark { 0xFF8888 } else { 0xC00023 }
+        "pink" => if dark { 0xF29BC2 } else { 0xA2326C }
+        "purple" => if dark { 0xD49BE8 } else { 0x8939A4 }
+        "slate" => if dark { 0xA9BACB } else { 0x526678 }
+        _ => if dark { 0x7CB8FF } else { 0x0461BE }
+    }
+}
+
+priv fn gnome_setting(key: str) -> str needs { Gio, Libc } {
+    let id: str = "org.gnome.desktop.interface"
+    let source: u64 = Gio.schemas()
+    if source == 0 { return "" }
+    // Asking for settings that are not installed would end the program.
+    let schema: u64 = Gio.schema(source, cstr(id), 1)
+    if schema == 0 { return "" }
+    let out: str = ""
+    if Gio.has_key(schema, cstr(key)) != 0 {
+        let settings: u64 = Gio.settings(cstr(id))
+        let p: u64 = Gio.string(settings, cstr(key))
+        out = text_at(p)
+        Gio.free(p)
+        Gio.unref(settings)
+    }
+    Gio.free_schema(schema)
+    out
+}
+
+/// A line `name=value` from KDE's settings file.
+priv fn kde_setting(text: str, name: str) -> str {
+    for l in text.split("\n") {
+        if l.starts_with("$name=") { return l[name.len() + 1..l.len()].trim().clone() }
+    }
+    ""
+}
+
+pub fn linux_theme() -> Theme needs { Gio, Libc, std.sys.Env, std.sys.Fs } {
+    if (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("KDE") {
+        let file: str = std.path.join(user_folder("XDG_CONFIG_HOME", ".config"), "kdeglobals")
+        let text: str = std.sys.Fs.read_text(file) ?? ""
+        let dark: bool = std.text.ascii_lower_str(kde_setting(text, "ColorScheme")).contains("dark")
+        return if dark { Theme.night(0x3DAEE9) } else { Theme.light(0x1D6FA5) }
+    }
+    let scheme: str = gnome_setting("color-scheme")
+    let gtk: str = std.text.ascii_lower_str(gnome_setting("gtk-theme"))
+    let dark: bool = scheme.is_empty() || scheme == "prefer-dark" || (scheme != "prefer-light" && gtk.contains("dark"))
+    let accent: u32 = gnome_accent(gnome_setting("accent-color"), dark)
+    if dark { Theme.night(accent) } else { Theme.light(accent) }
+}
+
+priv fn startup_file() -> str needs { std.sys.Env } {
+    std.path.join(user_folder("XDG_CONFIG_HOME", ".config"), "autostart/clip50.desktop")
+}
+
+/// The file every Linux desktop reads at sign-in. It is the only record of the choice.
+pub fn startup_entry(program: str) -> str {
+    let quoted: str = program.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("`", "\\`").replace("%", "%%")
+    "[Desktop Entry]\nType=Application\nName=Clip50\nComment=Clipboard history\nExec=\"$quoted\" --hidden\nIcon=clip50\nX-GNOME-Autostart-enabled=true\n"
+}
+
+pub fn starts_at_sign_in() -> bool needs { std.sys.Env, std.sys.Fs } { std.sys.Fs.exists(startup_file()) ?? false }
+
+pub fn set_starts_at_sign_in(on: bool) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let file: str = startup_file()
+    try {
+        if on {
+            let program: str = std.sys.Fs.read_link("/proc/self/exe")?
+            std.sys.Fs.make_dir_all(std.path.join(user_folder("XDG_CONFIG_HOME", ".config"), "autostart"))?
+            std.sys.write_text(file, startup_entry(program))?
+        } else {
+            std.sys.Fs.remove(file)?
+        }
+        true
+    } catch { _ => false }
+}
+
+/// If the program was moved since the switch was turned on, writes its new place.
+pub fn follow_moved_file() needs { std.sys.Env, std.sys.Fs } {
+    if !starts_at_sign_in() { return }
+    let old: str = std.sys.Fs.read_text(startup_file()) ?? ""
+    let program: str = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    if !program.is_empty() && old != startup_entry(program) { let _ = set_starts_at_sign_in(true) }
+}
