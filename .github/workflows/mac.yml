@@ -1,4 +1,4 @@
-# Builds Clip50.app and tries it out on an Apple silicon and an Intel Mac. The results go to
+# Builds Clip50.app, and tries out the download in dist on an Apple silicon and an Intel Mac. The results go to
 # branches named result-*, which hold only the newest run.
 name: mac
 on: { push: { branches: [main] } }
@@ -20,20 +20,16 @@ jobs:
         run: mkdir out; set -o pipefail; bash mac/package.sh out 2>&1 | tee out/build.log
       - if: always()
         run: bash mac/test/publish.sh result-build out
-      - uses: actions/upload-artifact@v4
-        with: { name: app, path: out, retention-days: 1 }
   test:
-    needs: build
     strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, chip: arm64 }, { os: macos-15-intel, chip: x64 }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: app, path: app }
       - name: Test
         run: |
-          mkdir out; ditto -x -k app/*.zip app; uname -m > out/test.log; sw_vers >> out/test.log
+          mkdir out app; ditto -x -k dist/*-mac.zip app; uname -m > out/test.log; sw_vers >> out/test.log
+          codesign --verify --strict --verbose=4 app/Clip50.app 2>&1 | tee -a out/test.log
           swiftc -O mac/test/test.swift -o t_test; swiftc -O mac/test/target.swift -o t_target
           set -o pipefail
           perl -e 'alarm 240; exec @ARGV' ./t_test "$PWD/app/Clip50.app/Contents/MacOS/Clip50" "$PWD/t_target" "$PWD/out" 2>&1 | tee -a out/test.log

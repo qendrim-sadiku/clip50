@@ -4,7 +4,7 @@ Clip50 remembers the last 50 things you copied: texts, images and small files. P
 
 ![The Clip50 list with an image preview, its settings, and a second theme](docs/clip50.png)
 
-**[Try it in your browser](https://qendrim-sadiku.github.io/clip50/)** before you download it.
+**[Try it in your browser](https://htmlpreview.github.io/?https://github.com/qendrim-sadiku/clip50/blob/main/docs/index.html)** before you download it.
 
 ## Download
 
@@ -12,9 +12,12 @@ Clip50 remembers the last 50 things you copied: texts, images and small files. P
 | --- | --- | --- |
 | Windows 11 | [clip50.exe](https://github.com/qendrim-sadiku/clip50/raw/main/clip50.exe) | One program, nothing to install |
 | Ubuntu 24.04 and similar | [clip50_0.5.0_amd64.deb](https://github.com/qendrim-sadiku/clip50/raw/main/dist/clip50_0.5.0_amd64.deb) | Or the [.tar.gz archive](https://github.com/qendrim-sadiku/clip50/raw/main/dist/clip50-0.5.0-linux-amd64.tar.gz) |
-| Mac | Not ready | The code is in [mac](mac), but it has not run on a Mac yet |
+| macOS 15 or newer | [Clip50-0.5.0-mac.zip](https://github.com/qendrim-sadiku/clip50/raw/main/dist/Clip50-0.5.0-mac.zip) | For Apple silicon and Intel. First try-out version, not tested on a real Mac yet |
 
-The programs are not signed, so Windows may warn you the first time. Choose **More info**, then **Run anyway**.
+The programs are not signed with a paid certificate, so your computer may stop them the first time:
+
+- **Windows:** choose **More info**, then **Run anyway**.
+- **Mac:** open System Settings, **Privacy & Security**, and choose **Open Anyway**. To paste for you, Clip50 also needs to be allowed under **Accessibility** there.
 
 ## What it does
 
@@ -27,6 +30,7 @@ The programs are not signed, so Windows may warn you the first time. Choose **Mo
 - Never goes online. Everything stays in a folder on your computer:
   - Windows: `%USERPROFILE%\.clip50`
   - Linux: `~/.local/share/clip50`
+  - Mac: `~/Library/Application Support/Clip50`
 
 The history is not encrypted, so anyone who can open your files can read it.
 
@@ -51,6 +55,7 @@ Clip50 is written in [Blood](https://github.com/anomalyco/blood) 0.0.28, a very 
 
 - **Windows:** install the Visual Studio C++ Build Tools and put Blood and LLVM in `%USERPROFILE%\blood-tools`, as [build.ps1](build.ps1) expects. Then run `.\build.ps1`, or `.\build.ps1 -Test` for the tests.
 - **Linux:** install the development files named at the top of [linux/package.sh](linux/package.sh). Then run `linux/package.sh OUTPUT_FOLDER` to test, build and package it.
+- **Mac:** run `mac/package.sh OUTPUT_FOLDER` on a Mac with an Apple chip. [mac/cross.py](mac/cross.py) builds the same app on Linux, and made the download above.
 
 | Folder | Holds |
 | --- | --- |
